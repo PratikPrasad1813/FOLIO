@@ -2,7 +2,7 @@ import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { estimateTokenCount, FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { aiError, aiJson, parseSmallJson, requireAIUser } from "@/lib/folio-ai/http";
 import { requireBYOKConfig, streamBYOKChat, type BYOKConfig } from "@/lib/folio-ai/byok-service";
-import { claimProviderRequest, getAITaskById } from "@/lib/folio-ai/tasks-service";
+import { claimProviderRequest, getAITaskById, touchAITaskHeartbeat } from "@/lib/folio-ai/tasks-service";
 import { AIRequestError } from "@/lib/folio-ai/errors";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +10,10 @@ export const runtime = "nodejs";
 
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_INPUT_TOKENS = FOLIO_AI_CONFIG.maxRequestTokens - FOLIO_AI_CONFIG.maxOutputTokens;
+// How long we wait for the provider's first word. (The environment value exists so tests can use a short wait.)
+const FIRST_TOKEN_TIMEOUT_MS = Number(process.env.FOLIO_AI_FIRST_TOKEN_TIMEOUT_MS) || FOLIO_AI_CONFIG.firstTokenTimeoutMilliseconds;
+const PROVIDER_TIMEOUT_MESSAGE = "Your AI provider is taking too long to answer. Try again, or pick a faster model in AI Settings.";
+const PROVIDER_EMPTY_MESSAGE = "Your AI provider finished without writing a reply. Try again, or pick another model in AI Settings.";
 
 interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -107,12 +111,27 @@ async function handlePOST(request: Request) {
         const send = (payload: Record<string, unknown>) => {
           streamController.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
         };
+        // While we wait on the provider the server vouches for the task itself, so a
+        // late or blocked check-in from the browser can never get it marked "stopped".
+        const keepAlive = setInterval(() => {
+          void touchAITaskHeartbeat(user.id, task.id).catch(() => {});
+        }, FOLIO_AI_CONFIG.serverHeartbeatIntervalMilliseconds);
+        let timedOut = false;
+        let receivedText = false;
+        const firstWordTimer = setTimeout(() => {
+          timedOut = true;
+          controller.abort(new Error(PROVIDER_TIMEOUT_MESSAGE));
+        }, FIRST_TOKEN_TIMEOUT_MS);
         try {
           await streamBYOKChat(config, {
             messages,
             signal: controller.signal,
             maxOutputTokens: FOLIO_AI_CONFIG.maxOutputTokens,
             onToken: token => {
+              if (!receivedText) {
+                receivedText = true;
+                clearTimeout(firstWordTimer);
+              }
               send({ type: "token", text: token });
             },
             // Token counts from the provider are only passed on so the chat can show how long a reply is.
@@ -120,18 +139,29 @@ async function handlePOST(request: Request) {
               send({ type: "usage", promptTokens: usage.promptTokens, outputTokens: usage.outputTokens });
             },
           });
+          if (!receivedText) throw new Error(PROVIDER_EMPTY_MESSAGE);
           streamController.close();
         } catch (error) {
           controller.abort(error);
-          const message = error instanceof Error ? error.message.slice(0, 400) : "Your AI provider stream ended unexpectedly.";
+          const message = timedOut
+            ? PROVIDER_TIMEOUT_MESSAGE
+            : error instanceof Error ? error.message.slice(0, 400) : "Your AI provider stream ended unexpectedly.";
           try {
             send({ type: "error", message });
           } catch {
             // stream already closed
           }
           console.error("Folio AI BYOK stream failed:", error);
-          streamController.error(error instanceof Error ? error : new Error("Your AI provider stream ended unexpectedly."));
+          // Close normally (not with an error) so the browser still receives the message above;
+          // an errored stream throws away anything the browser has not read yet.
+          try {
+            streamController.close();
+          } catch {
+            // already closed
+          }
         } finally {
+          clearTimeout(firstWordTimer);
+          clearInterval(keepAlive);
           request.signal.removeEventListener("abort", abortUpstream);
         }
       },

@@ -3,6 +3,23 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.6 — 2026-11-29
+
+### Fixed
+- **"Worker stopped before completion" on every prompt (web and desktop).** Folio AI marked a reply as stopped when the browser's own check-ins did not reach the server for 60 seconds, even while your AI provider was still working. The server now keeps the task alive itself while it waits on the provider, so a late or blocked check-in can no longer fail a working reply. The message now appears only when both sides have really gone quiet (for example the tab was closed).
+- **A provider that never answers left "Running" on screen forever.** After two minutes of silence the request now ends with "Your AI provider is taking too long to answer. Try again, or pick a faster model in AI Settings." and a Retry button.
+- **Provider problems showed as "network error".** The server closed the stream in a way that threw away the message it had just sent (a rejected key, a rate limit, an empty reply). The message now reaches the screen.
+- **The screen said "Running" next to an "Interrupted" message.** When the server has already closed a task, the browser now notices at its next check-in, stops waiting and shows the same state (with Retry), instead of an endless "Running" and a Stop button that did nothing.
+- **Retry task was always refused** with "This task has already started an AI request". A retry now starts a fresh request.
+- **Google Gemini 3 and 4 could write no reply.** These models think first and Google counts the thinking toward the length limit, so a 1,024-token limit could be used up before the first word. For Google, Folio now asks for a lighter thinking level and a 4,096-token limit, and asks again without the thinking option if a model refuses it. Other providers are unchanged.
+- **The "Start a new conversation?" and "Delete this conversation?" boxes had their buttons touching the edge.** The buttons now line up with the text, and the duplicated sentence is gone.
+
+### Changed
+- **"Explore Folio AI" now opens the Folio AI chapter of the docs** (`/docs/ai`) in a new tab. The desktop app opens the same page of the Folio website in your normal browser.
+- Your own messages show your initials in the avatar instead of a second "You".
+- Docs: new section "When a reply is slow or fails" in the Folio AI chapter.
+- New test for the Gemini limits (`src/lib/folio-ai/byok-service.test.ts`), added to the release pipeline.
+
 ## V1.5 — 2026-11-29
 
 ### Fixed

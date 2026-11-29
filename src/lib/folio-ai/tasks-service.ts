@@ -278,6 +278,9 @@ export async function createOrReuseAITask(
             plan: null,
             results: null,
             errorMessage: null,
+            // A retry is a brand-new request to the provider, so the earlier
+            // "already started" mark must go or the retry would be refused.
+            providerRequestStartedAt: null,
             startedAt: now,
             heartbeatAt: now,
             completedAt: null,
@@ -582,6 +585,24 @@ export async function claimProviderRequest(userId: string, taskId: string): Prom
     ))
     .returning({ id: folioAiTasks.id });
   return Boolean(claimed);
+}
+
+/**
+ * Tells the database a task is still alive. The server calls this on its own
+ * while it waits on the AI provider, so a task is never declared "stopped" just
+ * because the browser's own check-ins were late or blocked (slow network,
+ * a sleeping window, a proxy). A task that is already finished is left alone.
+ */
+export async function touchAITaskHeartbeat(userId: string, taskId: string): Promise<void> {
+  const now = new Date();
+  await db
+    .update(folioAiTasks)
+    .set({ heartbeatAt: now })
+    .where(and(
+      eq(folioAiTasks.id, taskId),
+      eq(folioAiTasks.userId, userId),
+      inArray(folioAiTasks.status, ["queued", "running"]),
+    ));
 }
 
 export async function listActiveUserAITasks(

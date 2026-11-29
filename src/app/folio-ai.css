@@ -1006,3 +1006,12 @@ html[data-theme="dark"] .fam { --fam-pink: #d4476c; --fam-gold: #d98f10; --fam-s
 .fa-hero-poke { display: inline-flex; padding: 6px; margin: -6px; border: 0; background: transparent; border-radius: 18px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .fa-hero-poke:focus-visible { outline: 2px solid var(--accent-ring, var(--accent)); outline-offset: 2px; }
 .fa-hero-poke:active .fam-all { transform: scale(.94); }
+
+/* "Explore Folio AI" is a link to the docs: same look as the other shortcuts, with a small arrow-out icon at the end. */
+a.fa-side-nav-item { text-decoration: none; cursor: pointer; }
+a.fa-side-nav-item:hover { background: var(--surface-3); color: var(--heading); }
+.fa-side-nav-ext { margin-left: auto; opacity: .55; }
+
+/* Dialog buttons line up with the dialog's text instead of touching its edge. */
+.fa-clear-modal > .modal-footer { margin-top: 0; padding: 16px 25px 22px; }
+@media (max-width: 520px) { .fa-clear-modal > .modal-footer { flex-wrap: wrap; } }

@@ -356,6 +356,13 @@ async function runTaskLifecycle(
         controller.abort("user-stop");
         return;
       }
+      if (synced.task.status === "failed" && !completedLocally) {
+        // Folio's server has already closed this task. Show that right away instead of
+        // an endless "Running", and stop waiting so Retry is available.
+        snapshot.task = synced.task;
+        controller.abort("server-ended");
+        return;
+      }
     } catch {
       // Transient network interruption during a heartbeat must not abort inference.
       // The next heartbeat or completion step will sync the accumulated output.
@@ -515,6 +522,12 @@ async function runTaskLifecycle(
     latestByConversationId.set(snapshot.task.conversationId, snapshot);
     emitChange();
   } catch (error) {
+    if (controller.signal.reason === "server-ended") {
+      snapshotsByTaskId.set(taskId, snapshot);
+      latestByConversationId.set(snapshot.task.conversationId, snapshot);
+      emitChange();
+      return;
+    }
     const aborted = controller.signal.aborted;
     const reason = controller.signal.reason;
     const isStall = reason === "inactivity-stall";

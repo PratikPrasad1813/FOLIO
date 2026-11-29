@@ -2,13 +2,15 @@
 import { regionalTimezone } from "@/lib/personalization";
 import { dateKey } from "@/lib/types";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
 import {
   AlertTriangle, ArrowLeft, BrainCircuit, Check, CheckCircle2, ChevronDown, ChevronRight, Clock3, Compass, Copy,
   Ellipsis, ExternalLink, Eye, EyeOff, Gauge, GitBranch, Home, KeyRound, MessageSquare, Moon, Play, Plus, RotateCcw, Send, Settings2, ShieldCheck, Sparkles, Square, Sun, Trash2, Wand2,
 } from "lucide-react";
 import { Modal, Spinner } from "@/components/ui";
 import { useTheme } from "@/components/theme-toggle";
+import { desktopApiUrl } from "@/lib/desktop/api-base";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import { MenuButton, MenuItem, MenuLabel, MenuSeparator } from "@/components/menu";
 import { FOLIO_AI_CONFIG, estimateTokenCount } from "@/lib/folio-ai/config";
 import {
@@ -748,6 +750,17 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     daypart,
   });
 
+  // "Explore Folio AI" opens the Folio AI chapter of the docs. On the web the link opens it in a
+  // new tab (so the chat stays where it is); the desktop app has no docs pages inside it, so it
+  // opens the same page of the Folio website in the normal browser.
+  function openFolioAIDocs(event: MouseEvent<HTMLAnchorElement>) {
+    if (!isDesktopRuntime()) return;
+    event.preventDefault();
+    void import("@tauri-apps/plugin-opener")
+      .then(({ openUrl }) => openUrl(desktopApiUrl("/docs/ai")))
+      .catch(() => setGenerationError("Folio couldn’t open your browser. Open folio-management-studio.onrender.com/docs/ai yourself."));
+  }
+
   // Tapping the mascot on the home screen makes it react with a random feeling.
   function pokeMascot() {
     if (generating || runningPlan) return;
@@ -1220,7 +1233,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
           </button>
           <nav className="fa-side-nav" aria-label="Folio AI shortcuts">
             <button type="button" className={`fa-side-nav-item${messages.length === 0 ? " is-active" : ""}`} disabled={generating || Boolean(pendingSyncTask) || Boolean(runningPlan)} onClick={() => { if (messages.length) setClearConfirm(true); }}><Home size={15} /><span>Home</span></button>
-            <button type="button" className="fa-side-nav-item" onClick={() => { if (capabilitiesRef.current) { capabilitiesRef.current.open = true; capabilitiesRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }}><Compass size={15} /><span>Explore Folio AI</span></button>
+            <a className="fa-side-nav-item" href="/docs/ai" target="_blank" rel="noopener noreferrer" onClick={openFolioAIDocs}><Compass size={15} /><span>Explore Folio AI</span><ExternalLink size={12} className="fa-side-nav-ext" aria-hidden="true" /></a>
           </nav>
           <div className="fa-history-heading"><span>CHATS</span><MessageSquare size={13} /></div>
           <nav className="fa-history-list" aria-label="Recent conversations">
@@ -1407,7 +1420,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
                 return (
                   <article className={`fa-message is-${message.role} ${message.generationStatus ? `is-${message.generationStatus}` : ""}`} key={message.id}>
-                    <span className={`fa-avatar ${message.role === "assistant" ? "is-ai" : "is-user"}`}>{message.role === "assistant" ? <AIAvatar size={26} state={isMsgRunning ? (message.content.trim() ? "responding" : "thinking") : isMsgFailed ? "error" : "idle"} /> : <span>You</span>}</span>
+                    <span className={`fa-avatar ${message.role === "assistant" ? "is-ai" : "is-user"}`}>{message.role === "assistant" ? <AIAvatar size={26} state={isMsgRunning ? (message.content.trim() ? "responding" : "thinking") : isMsgFailed ? "error" : "idle"} /> : <span>{initialsOf(userName)}</span>}</span>
                     <div className="fa-message-body">
                       <div className="fa-message-label">
                         {message.role === "assistant" ? prefs?.assistantName ?? "Folio AI" : "You"}
@@ -1578,7 +1591,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
       {clearConfirm && (
         <Modal title="Start a new conversation?" subtitle="Your current chat is saved and stays in your history." onClose={() => setClearConfirm(false)} className="fa-clear-modal">
-          <div className="fa-clear-content"><span><MessageSquare size={22} /></span><p>Start a fresh conversation? This chat stays in your history — reopen or delete it any time.</p></div>
+          <div className="fa-clear-content"><span><MessageSquare size={22} /></span><p>You can reopen or delete this chat from your history whenever you like.</p></div>
           <div className="modal-footer"><button className="pj-btn is-secondary" onClick={() => setClearConfirm(false)}>Keep chatting</button><button className="pj-btn is-primary" onClick={() => { void startNewConversation(); setClearConfirm(false); }}><Plus size={14} />New conversation</button></div>
         </Modal>
       )}

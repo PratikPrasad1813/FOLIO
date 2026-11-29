@@ -28,7 +28,7 @@ jobs:
         run: |
           npm run lint
           npm run test:desktop-sync
-          npx --yes tsx --test src/lib/desktop/local-search.test.ts src/lib/workspace-sync.test.ts src/lib/google-origin.test.ts src/lib/folio-ai/mascot-mood.test.ts
+          npx --yes tsx --test src/lib/desktop/local-search.test.ts src/lib/workspace-sync.test.ts src/lib/google-origin.test.ts src/lib/folio-ai/mascot-mood.test.ts src/lib/folio-ai/byok-service.test.ts
           npm run build:desktop
 
   release:

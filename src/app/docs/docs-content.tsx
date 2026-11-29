@@ -57,6 +57,7 @@ export const chapters = [
       ["ambient-ai", "Context and trust boundaries"],
       ["prompt-design", "Planning prompts"],
       ["byok-api", "BYOK provider configuration and limits"],
+      ["ai-reliability", "When a reply is slow or fails"],
     ],
   },
   {
@@ -983,6 +984,16 @@ folio_ai_model_<provider>      // optional model override per provider`}/>
               <p className="mt-4 leading-8">Folio does not count or limit AI usage. Every request runs on the person’s own provider key, so rate limits and billing are between that person and their provider. Folio only keeps a single request a sensible size: a prompt is capped at 4,000 characters, a request accepts at most about 3,072 input tokens (4,096 minus the 1,024 kept for the reply), and the provider is asked for no more than 1,024 output tokens. <code>GET /api/ai/usage</code> is kept only so desktop apps older than V1.5 keep working; it always answers “nothing used, no limit” and stores nothing.</p>
               <p className="mt-4 leading-8">Prompts, bounded workspace context, and generated text are sent to the user’s chosen provider for inference. Conversation messages and task progress are stored by Folio for the signed-in user. Follow the provider’s current data-use terms; do not promise that third-party processing is private or on-device. Keep credentials and unrelated sensitive data out of prompts. Hosted inference does not depend on WebGPU, local model downloads, or a device-memory threshold, so the same interface can be used from mobile browsers.</p>
               <p className="mt-4 leading-8">Streaming responses are partial until the server closes the stream. Preserve incomplete output, never execute a partial action plan, and only invoke workspace actions after the complete response passes the existing action-plan validation and user confirmation flow. When a prompt or its context will not fit the configured budget, ask the user to start a new chat or split the request into smaller prompts. Automatic scrolling must pause as soon as the user scrolls away from the newest message.</p>
+
+              <SectionTitle id="ai-reliability">When a reply is slow or fails</SectionTitle>
+              <p className="leading-8">A reply comes from the person’s own provider, so Folio watches it in three ways and always ends with a plain message instead of a spinner that never stops.</p>
+              <ul className="mt-3 list-disc space-y-2 pl-6 leading-8">
+                <li><strong>The server vouches for the task.</strong> While <code>/api/ai/generate</code> waits on the provider it refreshes the task’s heartbeat every 10 seconds itself. The browser also checks in every 10 seconds, but a late or blocked check-in can no longer get a working task marked “Worker stopped before completion”. That message now appears only when both the browser and the server have really gone quiet for 60 seconds, for example when the tab was closed.</li>
+                <li><strong>A provider that stays silent is given two minutes.</strong> If it sends nothing in that time, the request ends with “Your AI provider is taking too long to answer” and a Retry button.</li>
+                <li><strong>Provider errors reach the screen.</strong> A rejected key, a rate limit or an empty reply is sent as a short message and the stream is closed normally, so the browser shows the message instead of a generic “network error”.</li>
+              </ul>
+              <p className="mt-4 leading-8"><strong>Retry task</strong> starts a new request for the same message. Earlier versions refused it with “This task has already started an AI request”; the earlier mark is now cleared when you retry.</p>
+              <p className="mt-4 leading-8"><strong>Google Gemini 3 and 4.</strong> These models think before they answer, and Google counts that thinking toward the length limit. For Google, Folio asks for a lighter thinking level (<code>{'reasoning_effort: "low"'}</code>) and a limit of 4,096 tokens so the model does not use everything it is allowed on thinking and write no reply. If a model refuses the thinking option, Folio asks again without it. Other providers keep the 1,024-token limit.</p>
             </section>
             )}
 

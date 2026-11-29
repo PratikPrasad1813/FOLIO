@@ -19,6 +19,10 @@ export const FOLIO_AI_CONFIG = {
   maxContextCharacters: 4_800,
   heartbeatIntervalMilliseconds: 10_000,
   staleTaskTimeoutMilliseconds: 60_000,
+  /** While the server is waiting on your AI provider it keeps the task alive itself, this often. */
+  serverHeartbeatIntervalMilliseconds: 10_000,
+  /** If your AI provider sends nothing at all for this long, stop waiting and say so. */
+  firstTokenTimeoutMilliseconds: 120_000,
   inactivityStallMilliseconds: 300_000,
   longRunningThresholdMilliseconds: 20_000,
   extendedRunningThresholdMilliseconds: 180_000,

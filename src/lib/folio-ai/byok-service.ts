@@ -168,6 +168,34 @@ function wrapProviderError(error: unknown): unknown {
   return new AIRequestError("Your AI provider could not complete this request. Try again or pick another model in AI Settings.", 502, "provider_error");
 }
 
+/**
+ * Length and "thinking" settings for the OpenAI-style providers.
+ *
+ * Google's Gemini 3 and 4 models think before they answer, and Google counts that
+ * thinking toward the length limit. With a small limit and the default thinking
+ * level the model can use up everything it is allowed and write no reply at all,
+ * so Gemini gets more room and a lighter thinking level (`reasoning_effort`).
+ * Everyone else keeps the normal limit.
+ */
+export function openAIChatLimits(
+  provider: BYOKProviderId,
+  maxOutputTokens: number,
+  withReasoning = true,
+): { max_tokens: number; reasoning_effort?: "low" } | { max_completion_tokens: number } {
+  if (provider === "google") {
+    return {
+      max_tokens: Math.max(4096, maxOutputTokens * 4),
+      ...(withReasoning ? { reasoning_effort: "low" as const } : {}),
+    };
+  }
+  return { max_completion_tokens: Math.max(256, maxOutputTokens) };
+}
+
+/** True when the provider refused the request itself (HTTP 400), for example an option it does not know. */
+function isBadRequest(error: unknown): boolean {
+  return (error as { status?: unknown })?.status === 400;
+}
+
 export interface StreamChatOptions {
   messages: { role: "system" | "user" | "assistant"; content: string }[];
   signal: AbortSignal;
@@ -216,12 +244,11 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
     return;
   }
 
-  let stream;
-  try {
-    stream = await client.client.chat.completions.create(
+  const openStream = (withReasoning: boolean) =>
+    client.client.chat.completions.create(
       {
         model: config.model,
-        max_completion_tokens: Math.max(256, options.maxOutputTokens),
+        ...openAIChatLimits(config.provider, options.maxOutputTokens, withReasoning),
         messages: systemText
           ? [{ role: "system" as const, content: systemText }, ...chatMessages]
           : chatMessages,
@@ -230,6 +257,15 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
       },
       { signal: options.signal },
     );
+  let stream;
+  try {
+    try {
+      stream = await openStream(true);
+    } catch (error) {
+      // If this model does not accept the thinking option, ask again without it.
+      if (config.provider !== "google" || !isBadRequest(error)) throw error;
+      stream = await openStream(false);
+    }
   } catch (error) {
     throw wrapProviderError(error);
   }
@@ -386,11 +422,11 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
       .trim();
   } else {
     let response;
-    try {
-      response = await client.client.chat.completions.create(
+    const planRequest = (withReasoning: boolean) =>
+      client.client.chat.completions.create(
         {
           model: config.model,
-          max_completion_tokens: maxOutputTokens,
+          ...openAIChatLimits(config.provider, maxOutputTokens, withReasoning),
           messages: [
             { role: "system" as const, content: WORKSPACE_AI_SYSTEM_PROMPT },
             { role: "user" as const, content: prompt },
@@ -400,6 +436,13 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
           ? { headers: { "X-Title": "Folio Workspace Studio" } }
           : {},
       );
+    try {
+      try {
+        response = await planRequest(true);
+      } catch (error) {
+        if (config.provider !== "google" || !isBadRequest(error)) throw error;
+        response = await planRequest(false);
+      }
     } catch (error) {
       throw wrapProviderError(error);
     }
