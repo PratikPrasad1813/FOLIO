@@ -31,7 +31,6 @@ export interface AITaskRecord {
   id: string;
   conversationId: string;
   generationId: string;
-  reservationId: string | null;
   userMessageId: string | null;
   assistantMessageId: string | null;
   prompt: string;
@@ -40,7 +39,6 @@ export interface AITaskRecord {
   stage: string;
   partialContent: string;
   tokenCount: number;
-  usageTokenCount: number;
   plan: { actions: { id: string; params: Record<string, unknown> }[] } | null;
   results: AIActionResult[] | null;
   errorMessage: string | null;
@@ -49,22 +47,6 @@ export interface AITaskRecord {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface AIUsage {
-  plan: "free";
-  modelId: string;
-  usageDate: string;
-  usedPercent: number;
-  limitReached: boolean;
-  resetAt: string;
-}
-
-export interface AIReservation {
-  id: string;
-  generationId: string;
-  usageDate: string;
-  expiresAt: string;
 }
 
 export interface AIProgress {

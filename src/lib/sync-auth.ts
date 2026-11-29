@@ -20,6 +20,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { ensureSchema } from "@/db/migrate";
 import { sessions } from "@/db/schema";
+import { apiFailure } from "@/lib/api-errors";
 import { bearerToken, currentUser, hashToken, sameOrigin, userFromToken, type FolioUser } from "@/lib/auth";
 
 /** Desktop sessions are long-lived (90 days) — the shell stays signed in offline. */
@@ -86,7 +87,7 @@ export function desktopCorsHeaders(request: Request): Record<string, string> {
   if (!origin || !isAllowedDesktopOrigin(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     // The x-user-ai-* headers carry the person's own AI provider key (BYOK);
     // without them in this list the browser refuses the Folio AI requests
     // before they leave the desktop app and the app reports "offline".
@@ -142,11 +143,10 @@ export function withDesktopCors<A extends unknown[]>(
     try {
       response = await handler(request, ...rest);
     } catch (error) {
+      // A missing sign-in answers 401, an unreachable database 503 (with the
+      // plain-English text), anything else 500 — never a bare crash.
       console.error("Route failed without handling its own error:", error);
-      response = Response.json(
-        { error: "Folio ran into a problem on our side. Your work is safe — please try again in a moment.", code: "SERVER_ERROR" },
-        { status: 500, headers: { "Cache-Control": "no-store" } },
-      );
+      response = apiFailure(error, "Folio ran into a problem on our side. Your work is safe — please try again in a moment.");
     }
     return applyDesktopCors(request, response);
   };

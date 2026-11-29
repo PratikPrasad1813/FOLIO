@@ -54,43 +54,20 @@ try {
   // If any modal remains (e.g. onboarding re-opened), close it via its explicit close button.
   const lingering = pageA.locator(".fa-onboarding-modal .close-button");
   if (await lingering.count()) await lingering.first().click().catch(() => {});
-  await pageA.getByRole("heading", { name: "AI usage", exact: true }).waitFor();
-  await pageA.getByText(/% used today/).waitFor();
   const privacy = pageA.locator(".fa-chat-foot");
   await privacy.waitFor();
   ok((await privacy.innerText()).includes("AI provider"), "AI provider processing and account history are explained");
   ok((await pageA.locator(".fa-phase-note").innerText()).includes("wait for your review"), "Preview explains that Folio changes require review");
   ok((await pageA.locator(".fa-model-state").innerText()).includes("Folio AI"), "Hosted assistant identity is displayed");
   ok(await pageA.locator(".fa-compatibility,.fa-model-stats,.fa-recommend").count() === 0, "AI page has no local-model compatibility or download UI");
-  await pageA.locator(".fa-usage-track").waitFor();
+  // Folio AI has no usage limits or usage panel: people bring their own key.
+  ok(await pageA.locator(".fa-usage-card,.fa-usage-track,.fa-plan-pill").count() === 0, "AI page shows no usage card, bar or daily allowance pill");
+  ok(!(await pageA.locator("body").innerText()).match(/tokens \/ day|daily allowance|% used today/i), "AI page never mentions a daily allowance");
 
-  // Two authenticated sessions for one Neon account share metadata-only usage.
-  const generationId = randomUUID();
-  const reservation = await pageA.evaluate(async id => {
-    const response = await fetch("/api/ai/usage/reservations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ generationId: id, inputCharacters: 6 }) });
-    return { status: response.status, body: await response.json() };
-  }, generationId);
-  assert.equal(reservation.status, 201, JSON.stringify(reservation.body));
-  checks++;
-  // Sync another open AI page using the existing same-origin usage channel.
-  await pageB.goto(`${BASE}/ai`);
-  await pageB.getByRole("heading", { name: "Folio AI", exact: true }).waitFor();
-  await pageB.getByRole("heading", { name: "AI usage", exact: true }).waitFor();
-  await pageA.evaluate(() => { const channel = new BroadcastChannel("folio-ai-account-usage"); channel.postMessage({ updated: true }); channel.close(); });
-  await pageB.waitForFunction(() => document.querySelector(".fa-usage-top strong")?.textContent?.trim().startsWith("12"));
-  checks++;
-  const cancelled = await pageB.evaluate(async id => {
-    const response = await fetch(`/api/ai/usage/reservations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ outcome: "cancelled" }) });
-    return { status: response.status, body: await response.json() };
-  }, reservation.body.reservation.id);
-  assert.equal(cancelled.status, 200);
-  checks++;
-  await pageA.evaluate(() => { const channel = new BroadcastChannel("folio-ai-account-usage"); channel.postMessage({ updated: true }); channel.close(); });
-  await pageA.waitForFunction(() => document.querySelector(".fa-usage-top strong")?.textContent?.trim().startsWith("0"));
-  checks++;
-  const usage = await pageA.evaluate(async () => (await (await fetch("/api/ai/usage")).json()).usage);
-  assert.equal(usage.usedPercent, 0);
-  assert.ok(!["usedTokens", "reservedTokens", "available", "completed", "reserved", "limit"].some(key => key in usage));
+  // Older desktop apps still ask for usage; the server answers "nothing used, no limit" and stores nothing.
+  const legacy = await pageA.evaluate(async () => (await (await fetch("/api/ai/usage")).json()).usage);
+  assert.equal(legacy.usedPercent, 0);
+  assert.equal(legacy.limitReached, false);
   checks += 2;
   ok(browserErrors.length === 0, `No UI exceptions: ${browserErrors.join("; ")}`);
 

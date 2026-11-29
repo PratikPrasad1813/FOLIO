@@ -35,13 +35,32 @@ export function googleConfig(): GoogleConfig {
   return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
 }
 
+/**
+ * The public address people use to reach Folio — never the server's internal
+ * bind address (on Render, `request.url` can read https://0.0.0.0:10000, which
+ * is how a finished Google connection used to end on "This site can't be
+ * reached"). Order: configured app URL, forwarded host, Host header, request URL.
+ */
+export function appOrigin(request: Request): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL;
+  if (configured) {
+    try { return new URL(configured).origin; } catch { /* fall through to the request headers */ }
+  }
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (forwardedHost && /^[a-zA-Z0-9.\-\[\]:]+$/.test(forwardedHost)) return `${forwardedProto === "http" ? "http" : "https"}://${forwardedHost}`;
+  const host = request.headers.get("host");
+  const url = new URL(request.url);
+  if (host && /^[a-zA-Z0-9.\-\[\]:]+$/.test(host) && !/^(0\.0\.0\.0|\[::\])(:\d+)?$/.test(host)) {
+    return `${forwardedProto === "https" ? "https:" : url.protocol}//${host}`;
+  }
+  return url.origin;
+}
+
 /** Where Google must send the user back. Override with GOOGLE_REDIRECT_URI behind a proxy. */
 export function redirectUri(request: Request): string {
   if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI;
-  const forwardedHost = request.headers.get("x-forwarded-host");
-  const forwardedProto = request.headers.get("x-forwarded-proto");
-  const origin = process.env.NEXT_PUBLIC_APP_URL || (forwardedHost ? `${forwardedProto ?? "https"}://${forwardedHost}` : new URL(request.url).origin);
-  return `${origin.replace(/\/$/, "")}/api/integrations/google/callback`;
+  return `${appOrigin(request).replace(/\/$/, "")}/api/integrations/google/callback`;
 }
 
 export function isWriteGranted(scopes: string[] | null | undefined): boolean {

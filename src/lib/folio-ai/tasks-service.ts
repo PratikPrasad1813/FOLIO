@@ -3,14 +3,12 @@ import { db } from "@/db";
 import { ensureSchema } from "@/db/migrate";
 import {
   folioAiConversations,
-  folioAiDailyUsage,
   folioAiMessages,
   folioAiTasks,
-  folioAiUsageReservations,
 } from "@/db/schema";
-import { FOLIO_AI_CONFIG, maxReservedTokensForModel } from "@/lib/folio-ai/config";
-import { AIUsageError, readAIUsage, reserveAIMessage } from "@/lib/folio-ai/usage";
-import type { AIActionResult, AIReservation, AITaskRecord, AITaskStatus, AIUsage } from "@/lib/folio-ai/types";
+import { FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
+import { AIRequestError } from "@/lib/folio-ai/errors";
+import type { AIActionResult, AITaskRecord, AITaskStatus } from "@/lib/folio-ai/types";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const USER_LOCK_SALT = 71_042;
@@ -24,7 +22,6 @@ export function mapTaskRow(row: typeof folioAiTasks.$inferSelect): AITaskRecord 
     id: row.id,
     conversationId: row.conversationId,
     generationId: row.generationId,
-    reservationId: row.reservationId ?? null,
     userMessageId: row.userMessageId ?? null,
     assistantMessageId: row.assistantMessageId ?? null,
     prompt: row.prompt,
@@ -33,7 +30,6 @@ export function mapTaskRow(row: typeof folioAiTasks.$inferSelect): AITaskRecord 
     stage: row.stage,
     partialContent: row.partialContent,
     tokenCount: row.tokenCount,
-    usageTokenCount: row.usageTokenCount,
     plan: (row.plan as AITaskRecord["plan"]) ?? null,
     results: (row.results as AIActionResult[] | null) ?? null,
     errorMessage: row.errorMessage ?? null,
@@ -54,7 +50,7 @@ function deriveTitle(prompt: string): string {
 /**
  * Detects any queued or running tasks whose worker has stopped sending heartbeats
  * (or whose tab worker was unloaded on page refresh) and transitions them cleanly
- * to `failed`, preserving any partial output and releasing their usage reservation.
+ * to `failed`, preserving any partial output.
  * Never claims a task is running when its worker has stopped.
  */
 export async function reconcileStaleAITasks(
@@ -95,8 +91,8 @@ export async function reconcileStaleAITasks(
         ? "Worker interrupted · partial output preserved"
         : "Worker stopped before completion";
       const errorMessage = wasExplicitReload
-        ? "Generation was interrupted when the page reloaded. Any partial output was saved and your daily allowance was not charged. You can resume or retry below."
-        : "The AI worker stopped responding before completion. Any partial output was saved and your daily allowance was not charged. You can resume or retry below.";
+        ? "Generation was interrupted when the page reloaded. Any partial output was saved. You can resume or retry below."
+        : "The AI worker stopped responding before completion. Any partial output was saved. You can resume or retry below.";
 
       const [updatedTask] = await tx
         .update(folioAiTasks)
@@ -134,33 +130,6 @@ export async function reconcileStaleAITasks(
           );
       }
 
-      if (task.reservationId) {
-        const [resRow] = await tx
-          .select()
-          .from(folioAiUsageReservations)
-          .where(and(eq(folioAiUsageReservations.id, task.reservationId), eq(folioAiUsageReservations.userId, userId)))
-          .for("update");
-        if (resRow && resRow.status === "reserved") {
-          await tx
-            .update(folioAiUsageReservations)
-            .set({ status: "failed" })
-            .where(eq(folioAiUsageReservations.id, resRow.id));
-          await tx
-            .update(folioAiDailyUsage)
-            .set({
-              reservedTokenCount: sql`greatest(${folioAiDailyUsage.reservedTokenCount} - ${resRow.reservedTokenCount}, 0)`,
-              usedTokenCount: sql`${folioAiDailyUsage.usedTokenCount} + ${resRow.usedTokenCount}`,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(folioAiDailyUsage.userId, userId),
-                eq(folioAiDailyUsage.usageDate, resRow.usageDate),
-              ),
-            );
-        }
-      }
-
       if (updatedTask) reconciled.push(mapTaskRow(updatedTask));
     }
 
@@ -182,8 +151,6 @@ export interface CreateAITaskInput {
 export interface CreateAITaskResult {
   task: AITaskRecord;
   conversation: typeof folioAiConversations.$inferSelect;
-  reservation: AIReservation;
-  usage: AIUsage;
   reused: boolean;
 }
 
@@ -207,40 +174,14 @@ export async function createOrReuseAITask(
       .from(folioAiConversations)
       .where(and(eq(folioAiConversations.id, existingTask.conversationId), eq(folioAiConversations.userId, userId)))
       .limit(1);
-    const usage = await readAIUsage(userId, now);
-    const reservation: AIReservation = {
-      id: existingTask.reservationId ?? existingTask.id,
-      generationId: existingTask.generationId,
-      usageDate: usage.usageDate,
-      expiresAt: new Date(now.getTime() + FOLIO_AI_CONFIG.reservationLeaseMilliseconds).toISOString(),
-    };
     return {
       task: mapTaskRow(existingTask),
       conversation,
-      reservation,
-      usage,
       reused: true,
     };
   }
 
   const modelId = (input.modelId || FOLIO_AI_CONFIG.modelId).slice(0, 120);
-
-  // 2. Reserve account usage slot (atomic & idempotent by generationId).
-  const reserveResult = await reserveAIMessage(
-    userId,
-    input.generationId,
-    input.prompt.length,
-    now,
-    maxReservedTokensForModel(modelId),
-  );
-  if (reserveResult.alreadyCompleted) {
-    throw new AIUsageError(
-      "This message was already accounted for. Start a new message to continue.",
-      409,
-      "already_completed",
-      reserveResult.usage,
-    );
-  }
 
   return db.transaction(async tx => {
     await lockUser(tx, userId);
@@ -260,8 +201,6 @@ export async function createOrReuseAITask(
       return {
         task: mapTaskRow(raceTask),
         conversation: conv,
-        reservation: reserveResult.reservation,
-        usage: reserveResult.usage,
         reused: true,
       };
     }
@@ -331,13 +270,11 @@ export async function createOrReuseAITask(
           .update(folioAiTasks)
           .set({
             generationId: input.generationId,
-            reservationId: reserveResult.reservation.id,
             modelId,
             status: "queued",
             stage,
             partialContent: preservedContent,
             tokenCount: preservedTokens,
-            usageTokenCount: 0,
             plan: null,
             results: null,
             errorMessage: null,
@@ -357,8 +294,6 @@ export async function createOrReuseAITask(
         return {
           task: mapTaskRow(resumed),
           conversation: { ...conversation, lastMessageAt: now, updatedAt: now },
-          reservation: reserveResult.reservation,
-          usage: reserveResult.usage,
           reused: false,
         };
       }
@@ -423,7 +358,6 @@ export async function createOrReuseAITask(
         userId,
         conversationId: conversation.id,
         generationId: input.generationId,
-        reservationId: reserveResult.reservation.id,
         userMessageId: userMsgId ?? null,
         assistantMessageId: assistantMsgId ?? null,
         prompt: input.prompt,
@@ -432,7 +366,6 @@ export async function createOrReuseAITask(
         stage: "Queued · preparing workspace context…",
         partialContent: "",
         tokenCount: 0,
-        usageTokenCount: 0,
         startedAt: now,
         heartbeatAt: now,
         createdAt: now,
@@ -443,8 +376,6 @@ export async function createOrReuseAITask(
     return {
       task: mapTaskRow(createdTask),
       conversation: updatedConv ?? conversation,
-      reservation: reserveResult.reservation,
-      usage: reserveResult.usage,
       reused: false,
     };
   });
@@ -455,7 +386,6 @@ export interface UpdateAITaskInput {
   stage?: string;
   partialContent?: string;
   tokenCount?: number;
-  usageTokens?: number;
   plan?: { actions: { id: string; params: Record<string, unknown> }[] } | null;
   results?: AIActionResult[] | null;
   errorMessage?: string | null;
@@ -463,7 +393,6 @@ export interface UpdateAITaskInput {
 
 export interface UpdateAITaskResult {
   task: AITaskRecord;
-  usage: AIUsage;
   cancelled: boolean;
 }
 
@@ -486,7 +415,7 @@ export async function updateAITaskProgress(
       .limit(1);
 
     if (!task) {
-      throw new AIUsageError("AI task was not found.", 404, "task_not_found");
+      throw new AIRequestError("AI task was not found.", 404, "task_not_found");
     }
 
     // Never allow an out-of-order late heartbeat (running/queued) to overwrite a
@@ -498,8 +427,7 @@ export async function updateAITaskProgress(
         task.status === "failed") &&
       (patch.status === "running" || patch.status === "queued")
     ) {
-      const usage = await readUsageInTx(tx, userId, now);
-      return { task: mapTaskRow(task), usage, cancelled: task.status === "cancelled" };
+      return { task: mapTaskRow(task), cancelled: task.status === "cancelled" };
     }
 
     const nextStatus: AITaskStatus = patch.status ?? (task.status as AITaskStatus);
@@ -514,13 +442,6 @@ export async function updateAITaskProgress(
       typeof patch.tokenCount === "number" && Number.isFinite(patch.tokenCount)
         ? Math.max(task.tokenCount, Math.floor(patch.tokenCount))
         : task.tokenCount;
-    const nextUsageTokenCount =
-      typeof patch.usageTokens === "number" && Number.isFinite(patch.usageTokens)
-        ? Math.min(
-            maxReservedTokensForModel(task.modelId),
-            Math.max(task.usageTokenCount, Math.floor(patch.usageTokens)),
-          )
-        : task.usageTokenCount;
     const nextPlan = patch.plan !== undefined ? patch.plan : (task.plan as AITaskRecord["plan"]);
     const nextResults = patch.results !== undefined ? patch.results : (task.results as AIActionResult[] | null);
     const nextStage =
@@ -535,74 +456,6 @@ export async function updateAITaskProgress(
               ? "Response interrupted"
               : task.stage);
 
-    const isTerminalOrWaiting =
-      nextStatus === "completed" ||
-      nextStatus === "waiting" ||
-      nextStatus === "failed" ||
-      nextStatus === "cancelled";
-
-    // Handle reservation lease renewal or finalization
-    if (task.reservationId) {
-      const [resRow] = await tx
-        .select()
-        .from(folioAiUsageReservations)
-        .where(and(eq(folioAiUsageReservations.id, task.reservationId), eq(folioAiUsageReservations.userId, userId)))
-        .for("update")
-        .limit(1);
-
-      if (resRow) {
-        if (!isTerminalOrWaiting && resRow.status === "reserved") {
-          // Heartbeat: extend the reservation lease so long-running tasks never expire mid-flight
-          const renewedExpiry = new Date(now.getTime() + FOLIO_AI_CONFIG.reservationLeaseMilliseconds);
-          await tx
-            .update(folioAiUsageReservations)
-            .set({
-              expiresAt: renewedExpiry,
-              usedTokenCount: Math.min(resRow.reservedTokenCount, nextUsageTokenCount),
-            })
-            .where(eq(folioAiUsageReservations.id, resRow.id));
-        } else if (isTerminalOrWaiting && resRow.status === "reserved") {
-          const resOutcome =
-            nextStatus === "completed" || nextStatus === "waiting"
-              ? "completed"
-              : nextStatus === "cancelled"
-                ? "cancelled"
-                : "failed";
-          const usedTokens = Math.max(
-            resRow.usedTokenCount,
-            Math.min(resRow.reservedTokenCount, nextUsageTokenCount),
-          );
-          await tx
-            .update(folioAiUsageReservations)
-            .set({
-              status: resOutcome,
-              usedTokenCount: usedTokens,
-              completedAt: resOutcome === "completed" ? now : null,
-            })
-            .where(eq(folioAiUsageReservations.id, resRow.id));
-
-          await tx
-            .insert(folioAiDailyUsage)
-            .values({ userId, usageDate: resRow.usageDate })
-            .onConflictDoNothing({ target: [folioAiDailyUsage.userId, folioAiDailyUsage.usageDate] });
-
-          await tx
-            .update(folioAiDailyUsage)
-            .set({
-              reservedTokenCount: sql`greatest(${folioAiDailyUsage.reservedTokenCount} - ${resRow.reservedTokenCount}, 0)`,
-              usedTokenCount: sql`${folioAiDailyUsage.usedTokenCount} + ${usedTokens}`,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(folioAiDailyUsage.userId, userId),
-                eq(folioAiDailyUsage.usageDate, resRow.usageDate),
-              ),
-            );
-        }
-      }
-    }
-
     const completedAt =
       nextStatus === "completed" || nextStatus === "failed" || nextStatus === "cancelled"
         ? task.completedAt ?? now
@@ -615,7 +468,6 @@ export async function updateAITaskProgress(
         stage: nextStage,
         partialContent: nextPartialContent,
         tokenCount: nextTokenCount,
-        usageTokenCount: nextUsageTokenCount,
         plan: nextPlan ?? null,
         results: nextResults ?? null,
         errorMessage:
@@ -670,38 +522,11 @@ export async function updateAITaskProgress(
       .set({ lastMessageAt: now, updatedAt: now })
       .where(eq(folioAiConversations.id, task.conversationId));
 
-    const usage = await readUsageInTx(tx, userId, now);
     return {
       task: mapTaskRow(updatedTask),
-      usage,
       cancelled: nextStatus === "cancelled",
     };
   });
-}
-
-async function readUsageInTx(tx: Tx, userId: string, now: Date): Promise<AIUsage> {
-  const date = now.toISOString().slice(0, 10);
-  const resetAt = new Date(new Date(`${date}T00:00:00.000Z`).getTime() + 86_400_000).toISOString();
-  await tx
-    .insert(folioAiDailyUsage)
-    .values({ userId, usageDate: date })
-    .onConflictDoNothing({ target: [folioAiDailyUsage.userId, folioAiDailyUsage.usageDate] });
-  const [row] = await tx
-    .select()
-    .from(folioAiDailyUsage)
-    .where(and(eq(folioAiDailyUsage.userId, userId), eq(folioAiDailyUsage.usageDate, date)))
-    .limit(1);
-  const usedTokens = row?.usedTokenCount ?? 0;
-  const reservedTokens = row?.reservedTokenCount ?? 0;
-  const limit = FOLIO_AI_CONFIG.dailyTokenLimit;
-  return {
-    plan: "free",
-    modelId: FOLIO_AI_CONFIG.modelId,
-    usageDate: date,
-    usedPercent: Math.min(100, Math.round(((usedTokens + reservedTokens) / limit) * 100)),
-    limitReached: limit - usedTokens - reservedTokens < FOLIO_AI_CONFIG.maxReservedTokensPerGeneration,
-    resetAt,
-  };
 }
 
 export async function listConversationTasks(

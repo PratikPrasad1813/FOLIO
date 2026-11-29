@@ -71,7 +71,6 @@ const {
   folioAiConversations,
   folioAiMessages,
   folioAiTasks,
-  folioAiUsageReservations,
 } = schema;
 
 const hash = v => createHash("sha256").update(v).digest("hex");
@@ -172,23 +171,12 @@ try {
         stage: `Generating response · ${elapsedSec}s elapsed`,
         partialContent: `Section ${elapsedSec / 30}: detailed analysis...`,
         tokenCount: elapsedSec * 2,
-        usageTokens: elapsedSec * 2,
       },
       tickNow,
     );
     assert.equal(hb.task.status, "running", `Task must still be running at ${elapsedSec}s (>180s)`);
     assert.equal(hb.cancelled, false);
   }
-
-  // Verify reservation lease was extended past the original startClock + 10m
-  const [resRow] = await db
-    .select()
-    .from(folioAiUsageReservations)
-    .where(eq(folioAiUsageReservations.id, createdLong.reservation.id));
-  assert.ok(
-    resRow.expiresAt.getTime() > startClock.getTime() + 15 * 60_000,
-    "Heartbeat must extend reservation lease so long tasks never expire mid-flight",
-  );
 
   // Complete the 6-minute task at t = 370s
   const finishedLong = await updateAITaskProgress(
@@ -199,15 +187,14 @@ try {
       stage: "Completed",
       partialContent: "Complete 6-minute architecture review with all 12 sections.",
       tokenCount: 740,
-      usageTokens: 740,
     },
     new Date(startClock.getTime() + 370_000),
   );
   assert.equal(finishedLong.task.status, "completed");
-  assert.equal(finishedLong.usage.usedPercent, 1);
+  assert.equal("usage" in finishedLong, false, "Folio AI no longer tracks usage");
 
   // Test stale-worker detection: if a worker stops heartbeating for > staleTaskTimeoutMilliseconds,
-  // reconcileStaleAITasks transitions it to failed, preserves partialContent, and frees the reservation.
+  // reconcileStaleAITasks transitions it to failed, and preserves partialContent.
   const staleStart = new Date();
   const staleTask = await createOrReuseAITask(
     serviceUser.id,
@@ -563,7 +550,6 @@ try {
   await page.locator(".fa-live-task-bar").getByRole("button", { name: /Cancel task/ }).click();
   await page.locator(".fa-task-badge.is-cancelled").first().waitFor({ timeout: 15_000 });
 
-  // Verify the cancelled task did not consume the daily allowance slot (reserved is back to 0)
   const [cancelledRow] = await db
     .select()
     .from(folioAiTasks)
@@ -574,7 +560,7 @@ try {
       ),
     );
   assert.equal(cancelledRow.status, "cancelled");
-  console.log("PASS [7]: User manual cancellation stops generation, preserves partial output, and releases quota.");
+  console.log("PASS [7]: User manual cancellation stops generation and preserves partial output.");
 } catch (error) {
   console.error("AI long-running task test suite failed:", error instanceof Error ? error.stack : error);
   console.error(serverLog.slice(-3500));

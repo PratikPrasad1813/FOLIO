@@ -1,15 +1,13 @@
 "use client";
 
-import { estimateTokenCount, FOLIO_AI_CONFIG, maxReservedTokensForModel } from "@/lib/folio-ai/config";
+import { estimateTokenCount, FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { extractActionPlan } from "@/lib/folio-ai/actions";
 import { parseNaturalLanguageIntent, type WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
 import type { AIProvider, ChatMessage } from "@/lib/folio-ai/provider";
 import type {
   AIActionResult,
-  AIReservation,
   AITaskRecord,
   AITaskStatus,
-  AIUsage,
 } from "@/lib/folio-ai/types";
 import type { AiConversation } from "@/lib/use-ai-conversations";
 
@@ -23,7 +21,6 @@ export interface LiveTaskSnapshot {
   startedAtMs: number;
   lastActivityAtMs: number;
   syncPending: boolean;
-  usage: AIUsage | null;
 }
 
 type Listener = () => void;
@@ -137,18 +134,6 @@ export function isTaskRunningInThisTab(taskId: string): boolean {
   return activeByTaskId.has(taskId);
 }
 
-function broadcastUsageUpdate() {
-  if (typeof BroadcastChannel !== "undefined") {
-    try {
-      const channel = new BroadcastChannel("folio-ai-account-usage");
-      channel.postMessage({ updated: true });
-      channel.close();
-    } catch {
-      // BroadcastChannel is optional
-    }
-  }
-}
-
 async function createTaskWithRetry(payload: {
   generationId: string;
   conversationId: string | null;
@@ -161,8 +146,6 @@ async function createTaskWithRetry(payload: {
 }): Promise<{
   task: AITaskRecord;
   conversation: AiConversation;
-  reservation: AIReservation;
-  usage: AIUsage;
   reused: boolean;
 }> {
   let lastError: Error | null = null;
@@ -179,11 +162,9 @@ async function createTaskWithRetry(payload: {
         const err = new Error(body.error || "Couldn’t start the AI task.") as Error & {
           status?: number;
           code?: string;
-          usage?: AIUsage;
         };
         err.status = response.status;
         err.code = body.code;
-        err.usage = body.usage;
         throw err;
       }
       return body;
@@ -209,13 +190,12 @@ async function patchTaskOnServer(
     stage?: string;
     partialContent?: string;
     tokenCount?: number;
-    usageTokens?: number;
     plan?: { actions: { id: string; params: Record<string, unknown> }[] } | null;
     results?: AIActionResult[] | null;
     errorMessage?: string | null;
   },
   keepalive = false,
-): Promise<{ task: AITaskRecord; usage: AIUsage; cancelled: boolean }> {
+): Promise<{ task: AITaskRecord; cancelled: boolean }> {
   const response = await fetch(`/api/ai/tasks/${encodeURIComponent(taskId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -239,7 +219,6 @@ export interface StartAITaskOptions {
   resumeTask?: AITaskRecord | null;
   keepPartial?: boolean;
   onConversationCreated?: (conversation: AiConversation) => void;
-  onUsageUpdated?: (usage: AIUsage) => void;
 }
 
 export async function startBackgroundAITask(options: StartAITaskOptions): Promise<LiveTaskSnapshot> {
@@ -251,7 +230,7 @@ export async function startBackgroundAITask(options: StartAITaskOptions): Promis
   const initialTokens =
     options.resumeTask && options.keepPartial ? options.resumeTask.tokenCount : 0;
 
-  // 1. Create or reuse the task & reservation on the server (idempotent by generationId)
+  // 1. Create or reuse the task on the server (idempotent by generationId)
   const created = await createTaskWithRetry({
     generationId,
     conversationId: options.conversationId,
@@ -264,8 +243,6 @@ export async function startBackgroundAITask(options: StartAITaskOptions): Promis
   });
 
   options.onConversationCreated?.(created.conversation);
-  options.onUsageUpdated?.(created.usage);
-  broadcastUsageUpdate();
 
   // If a duplicate request already had an active runner in this tab, return it
   const existingRunner = activeByTaskId.get(created.task.id);
@@ -288,7 +265,6 @@ export async function startBackgroundAITask(options: StartAITaskOptions): Promis
     startedAtMs: nowMs,
     lastActivityAtMs: nowMs,
     syncPending: false,
-    usage: created.usage,
   };
 
   const controller = new AbortController();
@@ -320,10 +296,8 @@ async function runTaskLifecycle(
 ) {
   const { snapshot, controller, provider } = runner;
   const taskId = snapshot.task.id;
-  const taskTokenLimit = maxReservedTokensForModel(snapshot.task.modelId);
   let accumulatedText = initialPartial;
   let tokenCount = initialTokens;
-  let usageTokenCount = 0;
   let completedLocally = false;
   let providerStage: string | null = null;
 
@@ -365,7 +339,6 @@ async function runTaskLifecycle(
       stage,
       partialContent: accumulatedText,
       tokenCount,
-      usageTokenCount,
       heartbeatAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -378,14 +351,11 @@ async function runTaskLifecycle(
         stage,
         partialContent: accumulatedText,
         tokenCount,
-        usageTokens: usageTokenCount,
       });
       if (synced.cancelled) {
         controller.abort("user-stop");
         return;
       }
-      snapshot.usage = synced.usage;
-      options.onUsageUpdated?.(synced.usage);
     } catch {
       // Transient network interruption during a heartbeat must not abort inference.
       // The next heartbeat or completion step will sync the accumulated output.
@@ -402,7 +372,6 @@ async function runTaskLifecycle(
           stage: snapshot.task.stage,
           partialContent: accumulatedText,
           tokenCount,
-          usageTokens: usageTokenCount,
         },
         true,
       ).catch(() => {});
@@ -440,7 +409,6 @@ async function runTaskLifecycle(
         stage,
         partialContent: accumulatedText,
         tokenCount,
-        usageTokenCount,
         updatedAt: new Date().toISOString(),
       };
       latestByConversationId.set(snapshot.task.conversationId, snapshot);
@@ -458,12 +426,6 @@ async function runTaskLifecycle(
           },
         ]
       : options.contextMessages;
-    const estimatedPromptTokens = messagesToSend.reduce(
-      (total, message) => total + estimateTokenCount(message.content),
-      0,
-    );
-    usageTokenCount = estimatedPromptTokens;
-
     const result = await provider.generate(
       messagesToSend,
       controller.signal,
@@ -471,10 +433,6 @@ async function runTaskLifecycle(
         resetStallWatchdog();
         accumulatedText += token;
         tokenCount += 1;
-        usageTokenCount = Math.min(
-          taskTokenLimit,
-          Math.max(usageTokenCount, estimatedPromptTokens + estimateTokenCount(accumulatedText)),
-        );
         if (!paintFrame) {
           paintFrame = requestAnimationFrame(flushToSnapshot);
         }
@@ -486,25 +444,17 @@ async function runTaskLifecycle(
         latestByConversationId.set(snapshot.task.conversationId, snapshot);
         emitChange();
       },
-      tokens => {
-        usageTokenCount = Math.min(taskTokenLimit, Math.max(usageTokenCount, Math.floor(tokens)));
-        resetStallWatchdog();
-      },
       taskId,
     );
 
     flushToSnapshot();
     const finalText = (initialPartial ? `${initialPartial}${result.text}` : result.text).trim();
     if (!finalText) {
-      throw new Error("Your AI provider finished without a response. This attempt was not counted.");
+      throw new Error("Your AI provider finished without a response. Try again, or pick another model in AI Settings.");
     }
 
     completedLocally = true;
     tokenCount = result.outputTokens || estimateTokenCount(result.text);
-    usageTokenCount = Math.min(
-      taskTokenLimit,
-      (result.promptTokens ?? estimatedPromptTokens) + tokenCount,
-    );
 
     let parsedPlan = extractActionPlan(finalText);
     if (!parsedPlan && options.prompt) {
@@ -526,7 +476,6 @@ async function runTaskLifecycle(
       stage: "Saving response…",
       partialContent: finalText,
       tokenCount,
-      usageTokenCount,
       plan: parsedPlan ? { actions: parsedPlan } : null,
       errorMessage: null,
       updatedAt: new Date().toISOString(),
@@ -543,16 +492,12 @@ async function runTaskLifecycle(
           stage: finalStage,
           partialContent: finalText,
           tokenCount,
-          usageTokens: usageTokenCount,
           plan: parsedPlan ? { actions: parsedPlan } : null,
         },
         true,
       );
       snapshot.task = synced.task;
-      snapshot.usage = synced.usage;
       snapshot.syncPending = false;
-      options.onUsageUpdated?.(synced.usage);
-      broadcastUsageUpdate();
     } catch {
       // Preserve completed output locally and mark waiting for sync retry
       snapshot.syncPending = true;
@@ -591,14 +536,14 @@ async function runTaskLifecycle(
     const errorMessage = isUserCancel || recoveredPlan
       ? null
       : isStall
-        ? "The AI worker stopped producing output for 5 minutes. Partial output was saved and estimated token usage was counted."
+        ? "The AI worker stopped producing output for 5 minutes. Any partial output was saved. You can resume or retry."
         : isContextLimit
-          ? "This request is too large for Folio AI’s token allowance. Start a new chat or split it into smaller prompts."
+          ? "This request is too large to send in one go. Start a new chat or split it into smaller prompts."
         : error instanceof Error
           ? error.message
           : "Generation could not be completed.";
     const nextStage = isUserCancel
-      ? "Cancelled by user · usage updated"
+      ? "Cancelled by user"
       : recoveredPlan
         ? "Action plan ready · waiting for your review"
       : isContextLimit
@@ -615,22 +560,12 @@ async function runTaskLifecycle(
           stage: nextStage,
           partialContent: recoveredPlan ? recoveredContent : accumulatedText,
           tokenCount,
-          usageTokens: Math.max(
-            usageTokenCount,
-            Math.min(
-              taskTokenLimit,
-              estimateTokenCount(accumulatedText),
-            ),
-          ),
           errorMessage,
           plan: recoveredPlan,
         },
         true,
       );
       snapshot.task = synced.task;
-      snapshot.usage = synced.usage;
-      options.onUsageUpdated?.(synced.usage);
-      broadcastUsageUpdate();
     } catch {
       snapshot.task = {
         ...snapshot.task,
@@ -638,7 +573,6 @@ async function runTaskLifecycle(
         stage: nextStage,
         partialContent: recoveredPlan ? recoveredContent : accumulatedText,
         tokenCount,
-        usageTokenCount,
         plan: recoveredPlan,
         errorMessage,
         completedAt: new Date().toISOString(),
@@ -679,14 +613,14 @@ export async function cancelActiveAITask(taskId?: string): Promise<void> {
   if (taskId) {
     await patchTaskOnServer(taskId, {
       status: "cancelled",
-      stage: "Cancelled by user · usage updated",
+      stage: "Cancelled by user",
     });
     const existing = Array.from(latestByConversationId.values()).find(s => s.task.id === taskId);
     if (existing) {
       existing.task = {
         ...existing.task,
         status: "cancelled",
-        stage: "Cancelled by user · usage updated",
+        stage: "Cancelled by user",
         completedAt: new Date().toISOString(),
       };
       latestByConversationId.set(existing.task.conversationId, existing);
@@ -707,15 +641,12 @@ export async function retryPendingTaskSync(taskId: string): Promise<LiveTaskSnap
     stage: targetStage,
     partialContent: snapshot.task.partialContent,
     tokenCount: snapshot.task.tokenCount,
-    usageTokens: snapshot.task.usageTokenCount,
     plan: parsedPlan ? { actions: parsedPlan } : null,
   });
 
   snapshot.task = synced.task;
-  snapshot.usage = synced.usage;
   snapshot.syncPending = false;
   latestByConversationId.set(snapshot.task.conversationId, snapshot);
-  broadcastUsageUpdate();
   emitChange();
   return snapshot;
 }

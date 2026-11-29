@@ -12,7 +12,6 @@ export interface AIProvider {
     signal: AbortSignal,
     onToken: (token: string) => void,
     onStage?: (stage: string) => void,
-    onUsage?: (tokens: number) => void,
     taskId?: string,
   ): Promise<{ text: string; outputTokens: number; promptTokens?: number }>;
   interrupt(): Promise<void>;

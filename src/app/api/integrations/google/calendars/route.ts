@@ -1,3 +1,4 @@
+import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { googleAccounts, googleCalendars } from "@/db/schema";
@@ -8,7 +9,7 @@ import { loadAccount, accessTokenFor } from "@/lib/calendar-sync";
 export const dynamic = "force-dynamic";
 
 /** Lists the user's Google calendars, with Folio's visibility/selection state. */
-export async function GET() {
+async function handleGET() {
   const user = await requireUser();
   const account = await loadAccount(user.id);
   if (!account) return Response.json({ error: "Google Calendar isn’t connected." }, { status: 400 });
@@ -37,7 +38,7 @@ export async function GET() {
 }
 
 /** Updates calendar visibility and the write-access preference. */
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const account = await loadAccount(user.id);
@@ -67,7 +68,7 @@ export async function PATCH(request: Request) {
 }
 
 /** Re-reads the calendar list from Google on demand (used after granting more access). */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const account = await loadAccount(user.id);
@@ -91,3 +92,9 @@ export async function POST(request: Request) {
 }
 
 export const runtime = "nodejs";
+
+/* Desktop app access: Bearer sign-in plus CORS (see src/lib/sync-auth.ts). */
+export const GET = withDesktopCors(handleGET);
+export const PATCH = withDesktopCors(handlePATCH);
+export const POST = withDesktopCors(handlePOST);
+export function OPTIONS(request: Request): Response { return desktopCorsPreflight(request); }

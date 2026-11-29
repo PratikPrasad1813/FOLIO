@@ -23,6 +23,7 @@
 
 - [Database setup and migrations](DATABASE_SETUP.md)
 - [Authentication and account security](AUTHENTICATION.md)
+- [Google Calendar: the “not verified” screen, desktop connect, and setup](GOOGLE_CALENDAR.md)
 - [Refreshing product screenshots](SCREENSHOTS.md)
 
 ---
@@ -85,7 +86,7 @@ Rather than scattering your focus across disjointed apps—one for notes, one fo
 | **ORM & Migrations**| Drizzle ORM 0.45.2 & Drizzle Kit | Type-safe schema definition, transactional queries, 28 tables |
 | **Styling** | Tailwind CSS 4 & PostCSS 8 | Custom CSS design tokens, CSS variables, fluid responsive layouts |
 | **Icons & Visuals** | Lucide React 1.66.0 | Semantic SVG iconography across all components |
-| **AI Provider** | BYOK: Anthropic, OpenAI, OpenRouter, or Google AI Studio | User-supplied keys, authenticated server-side streaming with bounded per-user token usage |
+| **AI Provider** | BYOK: Anthropic, OpenAI, OpenRouter, or Google AI Studio | User-supplied keys, authenticated server-side streaming; no Folio usage limits (your provider’s limits apply) |
 | **Image Processing**| Sharp 0.35.5 | High-efficiency PNG palette optimization and metadata extraction |
 | **Automation & E2E**| Playwright 1.64.1 | Headless Chromium automation for screenshot generation and test suites |
 | **Email Delivery** | Nodemailer 10.3.1 | TLS SMTP client for transactional emails (welcome, verification, reset) |
@@ -102,7 +103,7 @@ Folio/
 │   │   ├── api/                       # REST endpoints (auth, workspace, notifications, ai, google)
 │   │   │   ├── account/route.ts       # DELETE /api/account (secure account deletion)
 │   │   │   ├── auth/                  # Credentials, OAuth routes, session renewal, verification
-│   │   │   ├── integrations/google/   # Google Calendar OAuth, event syncing, calendar listing
+│   │   │   ├── integrations/google/   # Google Calendar OAuth (connect, connect-link, callback), event syncing, calendar listing
 │   │   │   ├── notifications/         # Notification feeds, preferences, reminders, cron runner
 │   │   │   ├── profile/route.ts       # User personalization, settings, and profile updates
 │   │   │   └── workspace/             # Core CRUD for projects, tasks, milestones, and ideas
@@ -194,6 +195,8 @@ All screenshots are captured from the actual running application using Playwrigh
 - Read-only calendar visibility by default; event creation is an optional write scope.
 - Encrypted refresh and access tokens at rest with **AES-256-GCM**.
 - Incremental delta sync using Google sync tokens.
+- **Honest consent:** before anyone is sent to Google, Folio shows a page that explains the “Google hasn’t verified this app” warning, exactly what to click, what Folio can and cannot see, and how to disconnect. See [GOOGLE_CALENDAR.md](GOOGLE_CALENDAR.md).
+- **Desktop app:** the connection is finished in your normal web browser and the app notices when it is done.
 
 ### Idea Board with One-Click Conversion
 - Capture ideas before you organize them.
@@ -202,13 +205,13 @@ All screenshots are captured from the actual running application using Playwrigh
 
 ### Bring Your Own Key AI
 - Folio AI is BYOK: each user connects their own provider key in **AI Settings** (Folio AI panel → *AI key*). Supported providers are Anthropic (Claude 3.5 Sonnet / Claude 3.5 Haiku), OpenAI (GPT-4o / GPT-4o-mini), OpenRouter, and Google AI Studio (Gemini — default `gemini-3.5-flash-lite`; also 3.8 Flash, 4 Argon, 3.1 Pro preview). Keys are stored in the browser (`folio_ai_key_<provider>` in localStorage) and sent per request through `x-user-ai-key` / `x-user-ai-provider` / `x-user-ai-model` headers; the server holds no central AI key and returns `400 api_key_required` without one.
-- **Honest data flow:** The current prompt and a bounded selection of workspace context are sent to the user's chosen provider for inference. Conversation history, task progress, and usage accounting are stored by Folio for the signed-in user. Avoid sending secrets or unnecessary sensitive information in prompts.
-- **Folio usage cap:** The server enforces a maximum 10,000-token daily allowance per user, reserves a bounded amount per request, and limits each response to 1,024 output tokens. The UI shows usage as a percentage. Each user remains subject to their own provider's rate limits and any billing configured on their key.
+- **Honest data flow:** The current prompt and a bounded selection of workspace context are sent to the user's chosen provider for inference. Conversation history and task progress are stored by Folio for the signed-in user. Avoid sending secrets or unnecessary sensitive information in prompts.
+- **No Folio usage limits:** Folio does not count or limit AI use. Every request runs on your own provider key, so your provider’s rate limits and any billing on that key apply. Folio only keeps one request a sensible size: prompts are capped at 4,000 characters and each response at 1,024 output tokens.
+- **A face of its own:** the assistant is a small paper page with a folded corner (`src/components/folio-ai-mark.tsx`). It has 18 moods (happy, excited, curious, listening, focused, surprised, confused, sleepy, sad and more) that follow what is happening: it listens while you type, smiles when a reply is ready, and looks sleepy late at night. Tap it on the Folio AI home screen to say hi. It follows the light and dark theme, and respects “reduce motion”.
 - **Mobile-friendly:** Inference is hosted, so Folio AI does not require WebGPU, model downloads, or a minimum device-memory threshold.
 - **Readable responses:** Assistant output renders Markdown as formatted content rather than showing raw heading and emphasis markers. Oversized prompts are rejected with a request to split them into smaller prompts.
 - **Verified Action Plans:** When AI prepares workspace changes, you inspect the exact proposed plan before confirming execution.
-- **Reliable Long-Running Tasks (No 3-Minute Cutoff):** Complex prompts and multi-step workspace plans are never killed by a fixed 180-second timer. A background task manager (`src/lib/folio-ai/task-manager.ts`) and PostgreSQL task table (`folio_ai_tasks`) persist task status (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), execution stages, periodic heartbeats, reservation lease renewals, and intermediate partial output across in-app navigation and page refreshes.
-- 10,000-token daily allowance tracked via account-wide database reservations; the UI displays usage as a percentage only.
+- **Reliable Long-Running Tasks (No 3-Minute Cutoff):** Complex prompts and multi-step workspace plans are never killed by a fixed 180-second timer. A background task manager (`src/lib/folio-ai/task-manager.ts`) and PostgreSQL task table (`folio_ai_tasks`) persist task status (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), execution stages, periodic heartbeats, and intermediate partial output across in-app navigation and page refreshes.
 
 ### Contextual Notifications & Quiet Hours
 - Customizable reminder timings (15m, 30m, 1h, 1d before, custom local time).
@@ -355,6 +358,18 @@ To enable Google Calendar sync:
    ```
 5. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your environment.
 6. When connected, refresh tokens are sealed with `AES-256-GCM` using `FOLIO_ENCRYPTION_KEY`.
+7. Set `APP_URL` (and `NEXT_PUBLIC_APP_URL`) to your public address. Behind a proxy such as Render the server only sees its internal address, and this keeps Google’s redirects pointing at your real site.
+
+### “Google hasn’t verified this app”
+
+Folio is free and open source and has **not yet completed Google’s app verification**, so Google shows a warning screen before its permission page. It is about Google’s review status, not a problem Google found. When you press **Connect Google Calendar**, Folio first shows a page that explains this in plain language. Then, on Google’s screen:
+
+1. Choose your Google account.
+2. Click the small **Advanced** link (not *Back to safety*).
+3. Click **Go to … (unsafe)**.
+4. Read the permissions (calendar read-only; event writing only if you turn it on later) and press **Continue**.
+
+Disconnect any time in **Settings → Integrations → Manage connection → Disconnect**, or at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). Everything else in Folio works without Google Calendar. Full details, including the “Access blocked / test users” case and how the desktop app connects, are in [GOOGLE_CALENDAR.md](GOOGLE_CALENDAR.md).
 
 ---
 

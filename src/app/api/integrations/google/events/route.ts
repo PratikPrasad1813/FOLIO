@@ -1,3 +1,4 @@
+import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { googleAccounts, googleEvents } from "@/db/schema";
@@ -11,7 +12,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 /** Google events for a date range, read from Folio's mirror (no live Google call). */
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const user = await requireUser();
   const account = await loadAccount(user.id);
   if (!account) return Response.json({ connected: false, events: [] });
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
 }
 
 /** Creates a Google Calendar event, optionally linked to a Folio task. */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const account = await loadAccount(user.id);
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
 }
 
 /** Manual full resync for the current user. */
-export async function PUT(request: Request) {
+async function handlePUT(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   try {
@@ -87,3 +88,8 @@ export async function PUT(request: Request) {
   }
 }
 
+/* Desktop app access: Bearer sign-in plus CORS (see src/lib/sync-auth.ts). */
+export const GET = withDesktopCors(handleGET);
+export const POST = withDesktopCors(handlePOST);
+export const PUT = withDesktopCors(handlePUT);
+export function OPTIONS(request: Request): Response { return desktopCorsPreflight(request); }

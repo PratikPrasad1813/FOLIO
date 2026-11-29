@@ -1,6 +1,10 @@
 /**
- * Client/server-safe Folio AI limits. BYOK credentials travel per-request via
+ * Client/server-safe Folio AI settings. BYOK credentials travel per-request via
  * headers and must never be added here. No central provider key exists.
+ *
+ * Folio does not count or limit AI usage: people bring their own provider key,
+ * so any quota is between them and their provider. The limits below only keep a
+ * single request a sensible size.
  */
 export const FOLIO_AI_CONFIG = {
   provider: "byok" as const,
@@ -9,24 +13,17 @@ export const FOLIO_AI_CONFIG = {
   contextWindowTokens: 4_096,
   maxInputCharacters: 4_000,
   maxOutputTokens: 1_024,
-  dailyTokenLimit: 10_000,
-  maxReservedTokensPerGeneration: 4_096,
+  maxRequestTokens: 4_096,
   approximateCharactersPerToken: 4,
   maxContextMessages: 6,
   maxContextCharacters: 4_800,
-  reservationLeaseMilliseconds: 600_000,
   heartbeatIntervalMilliseconds: 10_000,
   staleTaskTimeoutMilliseconds: 60_000,
   inactivityStallMilliseconds: 300_000,
   longRunningThresholdMilliseconds: 20_000,
   extendedRunningThresholdMilliseconds: 180_000,
-  usageRefreshMilliseconds: 20_000,
   historyMessageLimit: 40,
 } as const;
-
-export function maxReservedTokensForModel(_modelId?: string): number {
-  return FOLIO_AI_CONFIG.maxReservedTokensPerGeneration;
-}
 
 export function approximateHumanSize(bytes: number): string {
   if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;

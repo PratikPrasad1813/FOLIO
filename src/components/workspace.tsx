@@ -23,6 +23,7 @@ import { OverviewPanel } from "@/components/dashboard";
 import { ViewErrorBoundary } from "@/components/view-error-boundary";
 import { GlobalSearch } from "@/components/global-search";
 import { FolioAIPanel } from "@/components/folio-ai-panel";
+import { GoogleConnectNotice } from "@/components/integrations/google-connect-notice";
 import { NotificationCenter } from "@/components/notification-center";
 import { SyncIndicator } from "@/components/desktop/sync-indicator";
 import { disposeSyncEngine } from "@/lib/desktop/sync-engine";
@@ -234,6 +235,7 @@ export default function Workspace({ children }: { children?: ReactNode }) {
       }
     }}/>}
     {helpOpen && <Modal title="A little help, when you need it." subtitle="Less clicking. More making things happen." onClose={() => setHelpOpen(false)} className="help-modal"><div className="help-tip"><Sparkles size={21}/><p>Start with a project, break it into small tasks, and capture the ideas that come along. There’s no perfect way to get organized—just your way.</p></div><h3>Little shortcuts</h3><div className="shortcut-list">{[["Search your whole workspace", "⌘ / Ctrl", "K"], ["Start a new project", "N"], ["Add a task", "T"], ["Capture an idea", "I"], ["Add a milestone (inside a project)", "M"], ["Search projects or tasks", "/"], ["Quick add a task (Tasks page)", "Q"], ["Open this little guide", "?"], ["Close a dialog", "Esc"]].map(([label, ...keys]) => <div key={label}><span>{label}</span><span>{keys.map(key => <kbd key={key}>{key}</kbd>)}</span></div>)}</div><div className="help-note"><CircleCheck size={18}/><p><strong>One less thing to think about.</strong> Your changes save automatically. Star projects to keep them close, and turn ideas into projects whenever you’re ready.</p></div><button className="button primary full-width" onClick={() => setHelpOpen(false)}>Got it. Let’s make things happen <ArrowRight size={16}/></button></Modal>}
+    <GoogleConnectNotice/>
     {toast && <div className={`toast toast-${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>{toast.tone === "success" ? <CircleCheck size={18}/> : <CircleHelp size={18}/>}<span>{toast.message}</span><button className="icon-button" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={16}/></button></div>}
   </div>;
 }

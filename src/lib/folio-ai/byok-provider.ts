@@ -180,7 +180,6 @@ export class BYOKProvider implements AIProvider {
     signal: AbortSignal,
     onToken: (token: string) => void,
     onStage?: (stage: string) => void,
-    onUsage?: (tokens: number) => void,
     taskId?: string,
   ): Promise<{ text: string; outputTokens: number; promptTokens?: number }> {
     if (!taskId) throw new Error("Folio AI generation requires an active Folio AI task.");
@@ -227,8 +226,6 @@ export class BYOKProvider implements AIProvider {
       if (chunk.type === "usage") {
         if (typeof chunk.promptTokens === "number") promptTokens = chunk.promptTokens;
         if (typeof chunk.outputTokens === "number") outputTokens = chunk.outputTokens;
-        const total = (promptTokens ?? 0) + outputTokens;
-        if (total > 0) onUsage?.(total);
       }
     };
 

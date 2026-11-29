@@ -7,7 +7,8 @@ import {
   listActiveUserAITasks,
   listConversationTasks,
 } from "@/lib/folio-ai/tasks-service";
-import { AIUsageError } from "@/lib/folio-ai/usage";
+import { AIRequestError } from "@/lib/folio-ai/errors";
+import { legacyReservation, legacyUsage } from "@/lib/folio-ai/legacy-usage";
 import { SearchInputError } from "@/lib/search-types";
 
 export const dynamic = "force-dynamic";
@@ -54,20 +55,20 @@ async function handlePOST(request: Request) {
       "keepPartial",
     ];
     if (Object.keys(body).some(key => !allowedKeys.includes(key))) {
-      throw new AIUsageError("Unexpected field in AI task request.", 400, "invalid_fields");
+      throw new AIRequestError("Unexpected field in AI task request.", 400, "invalid_fields");
     }
 
     const generationId = typeof body.generationId === "string" ? body.generationId.trim() : "";
     if (!UUID.test(generationId)) {
-      throw new AIUsageError("Invalid generation identifier.", 400, "invalid_generation_id");
+      throw new AIRequestError("Invalid generation identifier.", 400, "invalid_generation_id");
     }
 
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) {
-      throw new AIUsageError("Enter a message before sending it.", 400, "empty_input");
+      throw new AIRequestError("Enter a message before sending it.", 400, "empty_input");
     }
     if (prompt.length > FOLIO_AI_CONFIG.maxInputCharacters) {
-      throw new AIUsageError(
+      throw new AIRequestError(
         `Messages are limited to ${FOLIO_AI_CONFIG.maxInputCharacters.toLocaleString()} characters.`,
         413,
         "input_too_long",
@@ -111,7 +112,11 @@ async function handlePOST(request: Request) {
       keepPartial,
     });
 
-    return aiJson(result, result.reused ? 200 : 201);
+    // `reservation` and `usage` are fixed placeholders for apps older than V1.5.
+    return aiJson(
+      { ...result, reservation: legacyReservation(generationId, result.task.id), usage: legacyUsage() },
+      result.reused ? 200 : 201,
+    );
   } catch (error) {
     return aiError(error);
   }

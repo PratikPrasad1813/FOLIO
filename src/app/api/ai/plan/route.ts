@@ -2,7 +2,7 @@ import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { aiError, aiJson, parseSmallJson, requireAIUser } from "@/lib/folio-ai/http";
 import { executeWorkspaceAI, requireBYOKConfig } from "@/lib/folio-ai/byok-service";
-import { AIUsageError } from "@/lib/folio-ai/usage";
+import { AIRequestError } from "@/lib/folio-ai/errors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,7 +22,7 @@ async function handlePOST(request: Request) {
     const body = await parseSmallJson(request, 16_000);
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (prompt.length < 3 || prompt.length > FOLIO_AI_CONFIG.maxInputCharacters) {
-      throw new AIUsageError("Describe what you would like to plan in a few words.", 400, "invalid_prompt");
+      throw new AIRequestError("Describe what you would like to plan in a few words.", 400, "invalid_prompt");
     }
     const config = requireBYOKConfig(request);
     const plan = await executeWorkspaceAI(prompt, config);

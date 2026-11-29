@@ -1,3 +1,4 @@
+import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { googleAccounts, googleCalendars, googleEvents } from "@/db/schema";
@@ -19,7 +20,7 @@ async function resolve(userId: string, id: string) {
 }
 
 /** Reads a single mirrored Google Calendar event for deep-linking from notifications. */
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await context.params;
   if (!UUID_RE.test(id)) return Response.json({ error: "Invalid event ID." }, { status: 400 });
@@ -63,7 +64,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 /** Updates a linked Google event from Folio. Requires event write access. */
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const account = await loadAccount(user.id);
@@ -124,7 +125,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 }
 
 /** Deletes a Google event (with confirmation handled in the UI) and clears the link. */
-export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleDELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const account = await loadAccount(user.id);
@@ -149,3 +150,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     return Response.json({ error: error instanceof GoogleError ? error.message : "Google Calendar couldn’t delete that event." }, { status: 502 });
   }
 }
+
+/* Desktop app access: Bearer sign-in plus CORS (see src/lib/sync-auth.ts). */
+export const GET = withDesktopCors(handleGET);
+export const PATCH = withDesktopCors(handlePATCH);
+export const DELETE = withDesktopCors(handleDELETE);
+export function OPTIONS(request: Request): Response { return desktopCorsPreflight(request); }

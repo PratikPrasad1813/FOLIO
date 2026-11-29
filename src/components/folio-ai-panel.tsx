@@ -1,11 +1,11 @@
 "use client";
-import { regionalTimezone, regionalDate, regionalPreferences } from "@/lib/personalization";
+import { regionalTimezone } from "@/lib/personalization";
 import { dateKey } from "@/lib/types";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   AlertTriangle, ArrowLeft, BrainCircuit, Check, CheckCircle2, ChevronDown, ChevronRight, Clock3, Compass, Copy,
-  Ellipsis, ExternalLink, Eye, EyeOff, Gauge, GitBranch, Home, KeyRound, MessageSquare, Moon, Play, Plus, RotateCcw, Send, Settings2, ShieldCheck, Sparkles, Square, Sun, Trash2, Wand2, WifiOff,
+  Ellipsis, ExternalLink, Eye, EyeOff, Gauge, GitBranch, Home, KeyRound, MessageSquare, Moon, Play, Plus, RotateCcw, Send, Settings2, ShieldCheck, Sparkles, Square, Sun, Trash2, Wand2,
 } from "lucide-react";
 import { Modal, Spinner } from "@/components/ui";
 import { useTheme } from "@/components/theme-toggle";
@@ -42,10 +42,15 @@ import {
 import { ACTION_BY_ID, extractActionPlan, AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE } from "@/lib/folio-ai/actions";
 import type { WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
 import { FolioAIMarkdown } from "@/components/folio-ai-markdown";
+import { AIAvatar, AI_POKE_MOODS, type AIAvatarState } from "@/components/folio-ai-mark";
+import {
+  currentDaypart, deriveMood, moodForStyle, nextPokeMood, reactionToPlan, reactionToTask,
+  serverDaypart, subscribeToDaypart,
+} from "@/lib/folio-ai/mascot-mood";
 import {
   ASSISTANT_PRESENTATIONS, ASSISTANT_STYLES,
   type AIActionResult, type AIMessage, type AIPreferences,
-  type AITaskRecord, type AITaskStatus, type AIUsage, type AssistantPresentation, type AssistantStyle,
+  type AITaskRecord, type AITaskStatus, type AssistantPresentation, type AssistantStyle,
 } from "@/lib/folio-ai/types";
 import { useAiConversations, type AiPersistedMessage } from "@/lib/use-ai-conversations";
 
@@ -157,12 +162,8 @@ const EXAMPLES = [
   { text: "What's overdue right now?", icon: CheckCircle2 },
 ];
 
-function usageTime(resetAt: string) {
-  return regionalDate(new Date(resetAt), { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short", hour12: regionalPreferences().timeFormat === "12h" });
-}
-
 function visibleError(error: unknown): string {
-  const message = error instanceof Error ? error.message : "Folio AI could not sync usage.";
+  const message = error instanceof Error ? error.message : "Folio AI ran into a problem. Please try again.";
   return message.length > 280 ? `${message.slice(0, 277)}…` : message;
 }
 
@@ -226,41 +227,20 @@ const STATUS_BADGE_LABELS: Record<AITaskStatus, string> = {
   waiting: "Waiting for review",
   completed: "Completed",
   failed: "Interrupted",
-  cancelled: "Cancelled · usage updated",
+  cancelled: "Cancelled",
 };
 
 /**
  * The real Folio logo mark — the same shape the sidebar uses everywhere else
- * in the app — so Folio AI looks like part of Folio, not a separate product.
- * The stem and top bar follow the theme text colour; the small arm is the
- * logo's own lavender.
+ * in the app. Folio AI shows it once, in the page header; the assistant itself
+ * has its own face (see folio-ai-mark.tsx).
  */
-function FolioMarkPaths() {
-  return (
-    <>
-      <path d="M6 6.5C6 3.46 8.46 1 11.5 1H27v9H15v7H6V6.5Z" fill="currentColor" />
-      <path d="M6 17h9v11.5a5.5 5.5 0 0 1-5.5 5.5H6V17Z" fill="currentColor" />
-      <path className="fa-mark-arm" d="M18 13h9v4.5a5.5 5.5 0 0 1-5.5 5.5H18V13Z" fill="#A89AE9" />
-    </>
-  );
-}
-
 export function FolioLogoMark({ size = 40, className = "" }: { size?: number; className?: string }) {
   return (
     <svg width={Math.round((size * 33) / 35)} height={size} viewBox="0 0 33 35" fill="none" className={`fa-logo-mark ${className}`} role="img" aria-label="Folio">
-      <FolioMarkPaths />
-    </svg>
-  );
-}
-
-/** The assistant's avatar: the Folio mark, with a soft ring that reflects what the assistant is doing. */
-export function AIAvatar({ state = "idle", size = 34 }: { state?: "idle" | "thinking" | "processing" | "responding" | "success" | "error"; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" className={`fa-avatar-svg fa-logo-mark is-${state}`} aria-hidden="true">
-      <circle cx="24" cy="24" r="21" stroke="var(--accent)" strokeWidth="1.6" opacity="0" className="fa-avatar-ring" />
-      <g transform="translate(9.2 8.1) scale(.9)">
-        <FolioMarkPaths />
-      </g>
+      <path d="M6 6.5C6 3.46 8.46 1 11.5 1H27v9H15v7H6V6.5Z" fill="currentColor" />
+      <path d="M6 17h9v11.5a5.5 5.5 0 0 1-5.5 5.5H6V17Z" fill="currentColor" />
+      <path d="M18 13h9v4.5a5.5 5.5 0 0 1-5.5 5.5H18V13Z" fill="#A89AE9" />
     </svg>
   );
 }
@@ -432,14 +412,10 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     () => initialProviderState.provider?.modelName ?? BYOK_MODEL_INFO.modelName,
   );
   const [modelError, setModelError] = useState("");
-  const [usage, setUsage] = useState<AIUsage | null>(null);
-  const [usageLoading, setUsageLoading] = useState(true);
-  const [usageError, setUsageError] = useState("");
   const [messages, setMessages] = useState<AIMessage[]>([]);
   const [tasksById, setTasksById] = useState<Record<string, AITaskRecord>>({});
   const [draft, setDraft] = useState("");
   const [generationError, setGenerationError] = useState("");
-  const [limitReached, setLimitReached] = useState(false);
   const [copyId, setCopyId] = useState<string | null>(null);
   const [clearConfirm, setClearConfirm] = useState(false);
   const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
@@ -487,13 +463,43 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     messagesRef.current = messages;
   }, [messages]);
 
+  // The mascot's short-lived reactions (happy after a reply, sad after a failure, …).
+  const [reaction, setReaction] = useState<AIAvatarState | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
+  const lastPokeRef = useRef<AIAvatarState | null>(null);
+  const seenTaskStatusRef = useRef<Map<string, AITaskStatus>>(new Map());
+  const daypart = useSyncExternalStore(subscribeToDaypart, currentDaypart, serverDaypart);
+
+  const showReaction = useCallback((mood: AIAvatarState, milliseconds = 2600) => {
+    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
+    setReaction(mood);
+    reactionTimerRef.current = window.setTimeout(() => {
+      reactionTimerRef.current = null;
+      setReaction(null);
+    }, milliseconds);
+  }, []);
+
+  useEffect(() => () => {
+    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
+  }, []);
+
   // Subscribe to module-level background task runtime so navigating away from /ai
   // and returning immediately reconnects to any running or recently completed task.
+  // The same updates tell the mascot when a task has just stopped working.
   useEffect(() => {
     return subscribeToTaskRuntime(() => {
       setRuntimeTick(tick => tick + 1);
+      const seen = seenTaskStatusRef.current;
+      for (const snapshot of getTaskSnapshotsForConversation(activeConversationIdRef.current)) {
+        const { id, status, plan } = snapshot.task;
+        const before = seen.get(id);
+        seen.set(id, status);
+        if (before !== "queued" && before !== "running") continue;
+        const mood = reactionToTask(status, Boolean(plan));
+        if (mood) showReaction(mood);
+      }
     });
-  }, []);
+  }, [showReaction]);
 
   const liveSnapshot = useMemo(() => {
     void runtimeTick;
@@ -540,10 +546,6 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     const convId = activeConversationIdRef.current ?? history.activeId;
     const snapshots = getTaskSnapshotsForConversation(convId);
     if (!snapshots.length) return;
-
-    if (liveSnapshot?.usage) {
-      setUsage(liveSnapshot.usage);
-    }
 
     setTasksById(prev => {
       const next = { ...prev };
@@ -650,19 +652,6 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     }
   }, [liveSnapshot, runtimeTick, history.activeId]);
 
-  const refreshUsage = useCallback(async () => {
-    try {
-      const response = await fetch("/api/ai/usage", { cache: "no-store" });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Couldn’t load your AI account usage.");
-      if (mountedRef.current) { setUsage(body.usage); setUsageError(""); }
-      return body.usage as AIUsage;
-    } catch (error) {
-      if (mountedRef.current) setUsageError(visibleError(error));
-      throw error;
-    } finally { if (mountedRef.current) setUsageLoading(false); }
-  }, []);
-
   const loadWorkspaceSummary = useCallback(async () => {
     try {
       const response = await fetch("/api/workspace", { cache: "no-store" });
@@ -716,7 +705,6 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
   useEffect(() => {
     mountedRef.current = true;
-    void refreshUsage().catch(() => {});
     void refreshPreferences().catch(() => {});
     void loadWorkspaceSummary().catch(() => {});
     const onSync = () => { void loadWorkspaceSummary().catch(() => {}); };
@@ -730,24 +718,13 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
       void connectToAI();
     }
 
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void refreshUsage().catch(() => {}); }, FOLIO_AI_CONFIG.usageRefreshMilliseconds);
-    const visible = () => { if (document.visibilityState === "visible") void refreshUsage().catch(() => {}); };
-    document.addEventListener("visibilitychange", visible);
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel("folio-ai-account-usage");
-      channel.onmessage = () => { void refreshUsage().catch(() => {}); };
-    }
     return () => {
       // Do NOT abort running background tasks on unmount so navigating away from
       // /ai and returning keeps long-running tasks alive.
       mountedRef.current = false;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("folio:workspace-sync", onSync);
-      channel?.close();
     };
-  }, [refreshUsage, refreshPreferences, loadWorkspaceSummary]);
+  }, [refreshPreferences, loadWorkspaceSummary]);
 
   useEffect(() => {
     const container = messagesContainerRef.current;
@@ -759,7 +736,25 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
   const selectedModel = BYOK_MODEL_INFO;
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
-  const assistantState = generating ? "thinking" : runningPlan ? "processing" : modelState === "ready" ? "idle" : modelState === "error" ? "error" : "idle";
+  const replying = generating && (activeConversationTask?.partialContent ?? "").trim().length > 0;
+  const assistantState: AIAvatarState = deriveMood({
+    reaction,
+    generating,
+    replying,
+    runningPlan: Boolean(runningPlan),
+    connection: modelState,
+    draftLength: draft.length,
+    maxInputCharacters: FOLIO_AI_CONFIG.maxInputCharacters,
+    daypart,
+  });
+
+  // Tapping the mascot on the home screen makes it react with a random feeling.
+  function pokeMascot() {
+    if (generating || runningPlan) return;
+    const mood = nextPokeMood(AI_POKE_MOODS, lastPokeRef.current, Math.random());
+    lastPokeRef.current = mood;
+    showReaction(mood, 2400);
+  }
 
   async function connectToAI() {
     setModelState("loading");
@@ -792,14 +787,13 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     } catch (error) { setPrefsError(visibleError(error)); }
   }
 
-  async function retryUsageSync() {
+  async function retryPendingSave() {
     if (!pendingSyncTask) return;
     try {
-      const synced = await retryPendingTaskSync(pendingSyncTask.id);
-      if (synced?.usage) setUsage(synced.usage);
+      await retryPendingTaskSync(pendingSyncTask.id);
       setGenerationError("");
     } catch (error) {
-      setGenerationError(`Usage sync is still pending: ${visibleError(error)}`);
+      setGenerationError(`Your response still hasn’t been saved to your account: ${visibleError(error)}`);
     }
   }
 
@@ -864,6 +858,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
       if (!response.ok) throw new Error(body.error || "Folio AI could not execute that action.");
       const results = body.results as AIActionResult[];
       const okCount = results.filter(result => result.ok).length;
+      showReaction(reactionToPlan(okCount, results.length), 3200);
       const summaries = results.map(result => result.summary).join(" ");
       actionHistoryRef.current.push(`${okCount} of ${results.length} actions completed: ${summaries}`);
       setPlans(current => ({ ...current, [messageId]: { ...current[messageId], status: "done", results } }));
@@ -903,6 +898,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     } catch (error) {
       setPlans(current => ({ ...current, [messageId]: { ...current[messageId], status: "error" } }));
       setGenerationError(visibleError(error));
+      showReaction("sad", 3200);
     } finally {
       setRunningPlan(null);
     }
@@ -927,9 +923,9 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
       contextMessages.map(message => message.content).join("\n"),
     );
     const promptTokenLimit =
-      FOLIO_AI_CONFIG.maxReservedTokensPerGeneration - FOLIO_AI_CONFIG.maxOutputTokens;
+      FOLIO_AI_CONFIG.maxRequestTokens - FOLIO_AI_CONFIG.maxOutputTokens;
     if (estimatedPromptTokens > promptTokenLimit) {
-      setGenerationError("This request is too large for Folio AI’s daily token budget. Start a new chat or split it into smaller prompts.");
+      setGenerationError("This request is too large to send in one go. Start a new chat or split it into smaller prompts.");
       return;
     }
 
@@ -939,13 +935,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     }
     const provider = providerRef.current ?? getAIProvider();
 
-    if (usage?.limitReached) {
-      setLimitReached(true);
-      return;
-    }
-
     setGenerationError("");
-    setLimitReached(false);
     if (!resumeOptions) setDraft("");
 
     const modelId = generationModel.modelId;
@@ -969,27 +959,15 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
           activeConversationIdRef.current = conv.id;
           history.upsertConversation(conv);
         },
-        onUsageUpdated: nextUsage => {
-          if (mountedRef.current) {
-            setUsage(nextUsage);
-            setUsageError("");
-          }
-        },
       });
       setTasksById(prev => ({ ...prev, [started.task.id]: started.task }));
     } catch (error) {
-      const errWithMeta = error as Error & { code?: string; usage?: AIUsage };
-      if (errWithMeta.usage) setUsage(errWithMeta.usage);
-      if (errWithMeta.code === "daily_token_limit_reached" || /daily usage limit|allowance has been reached/i.test(errWithMeta.message)) {
-        setLimitReached(true);
-      }
       setGenerationError(visibleError(error));
     }
   }
 
   async function stopGeneration() {
     await cancelActiveAITask(activeConversationTask?.id);
-    void refreshUsage().catch(() => {});
   }
 
   function submit(event: FormEvent) {
@@ -1008,7 +986,6 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     setPlans({});
     setDraft("");
     setGenerationError("");
-    setLimitReached(false);
     loadedConversation.current = null;
     activeConversationIdRef.current = null;
     const created = await history.create();
@@ -1042,7 +1019,6 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     setPlans({});
     setDraft("");
     setGenerationError("");
-    setLimitReached(false);
     loadedConversation.current = null;
     activeConversationIdRef.current = null;
     if (!hasOtherConversation) await history.create();
@@ -1176,19 +1152,15 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
             return msg;
           }),
         );
-        if (updatedTask.status !== "queued" && updatedTask.status !== "running") {
-          void refreshUsage().catch(() => {});
-        }
       } catch {
         // ignore transient poll error
       }
     }, 2000);
 
     return () => window.clearInterval(poll);
-  }, [history.activeId, activeConversationTask, refreshUsage]);
+  }, [history.activeId, activeConversationTask]);
 
-  const usedPercent = usage?.usedPercent ?? 0;
-  const canGenerate = modelState === "ready" && Boolean(usage && !usage.limitReached) && !generating && !pendingSyncTask && !runningPlan;
+  const canGenerate = modelState === "ready" && !generating && !pendingSyncTask && !runningPlan;
 
   const reassuranceText = useMemo(() => {
     if (!generating) return null;
@@ -1196,7 +1168,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
       return "Your assistant is still working. Your response is saved as it arrives, and you can stop generation at any time.";
     }
     if (elapsedSeconds >= 20) {
-      return "Your assistant is working through your request. Usage is counted against your daily Folio allowance.";
+      return "Your assistant is working through your request. You can stop it at any time.";
     }
     return null;
   }, [generating, elapsedSeconds]);
@@ -1238,13 +1210,11 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
           <button type="button" className="fa-theme-toggle" aria-label={`Switch to ${nextTheme} theme`} title={`Switch to ${nextTheme} theme`} onClick={() => setAppTheme(nextTheme)}>{appTheme === "dark" ? <Sun size={16} /> : <Moon size={15} />}</button>
           <button type="button" className="pj-btn is-ghost is-sm" onClick={() => setAiSettingsOpen(true)}><KeyRound size={13} />AI key</button>
           <button type="button" className="fa-icon-pill" aria-label="Assistant preferences" title="Assistant preferences" onClick={() => setSettingsOpen(true)}><Settings2 size={15} /></button>
-          <div className="fa-plan-pill"><span />10,000 tokens / day</div>
         </div>
       </header>
 
       <div className="fa-layout">
         <aside className="fa-history-sidebar" aria-label="Conversation navigation">
-          <div className="fa-history-brand"><span className="fa-brand-icon"><FolioLogoMark size={20} /></span><span>folio<span>·</span>ai</span></div>
           <button type="button" className="fa-new-conversation" disabled={generating || Boolean(pendingSyncTask) || Boolean(runningPlan)} onClick={() => setClearConfirm(true)}>
             <Plus size={15} />New chat
           </button>
@@ -1290,12 +1260,12 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
           <div className="fa-history-footer"><ShieldCheck size={14} /><span><strong>Clear by design</strong><small>Messages go to your chosen AI provider with your own key.</small></span></div>
           <div className="fa-side-user" aria-label="Account">
             <span className="fa-side-user-avatar" aria-hidden="true">{initialsOf(userName)}</span>
-            <span className="fa-side-user-copy"><strong>{userName?.trim() || "You"}</strong><small>BYOK · 10,000 tokens / day</small></span>
+            <span className="fa-side-user-copy"><strong>{userName?.trim() || "You"}</strong><small>Using your own AI key</small></span>
           </div>
         </aside>
         <section className="fa-chat-card" aria-label="Folio AI conversation">
           <header className="fa-chat-header">
-            <div className="fa-model-state"><AIAvatar state={assistantState} size={34} /><div><strong>{prefs?.assistantName ?? "Folio AI"}</strong><small>{modelState === "ready" ? providerLabel : modelState === "error" ? "AI connection needs attention" : "Connecting to your AI provider…"}</small></div></div>
+            <div className="fa-model-state">{messages.length > 0 && <AIAvatar state={assistantState} size={34} live />}<div><strong>{prefs?.assistantName ?? "Folio AI"}</strong><small>{modelState === "ready" ? providerLabel : modelState === "error" ? "AI connection needs attention" : "Connecting to your AI provider…"}</small></div></div>
             <div className="fa-chat-tools">
               <button type="button" className="fa-model-pill" onClick={() => setAiSettingsOpen(true)} title="Change provider & model">
                 <span className="fa-model-pill-dot" aria-hidden="true" />
@@ -1349,6 +1319,11 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
           {messages.length === 0 ? (
             <div className="fa-hero">
+              <div className="fa-hero-mark">
+                <button type="button" className="fa-hero-poke" onClick={pokeMascot} aria-label={`Say hi to ${prefs?.assistantName ?? "Folio AI"}`} title="Say hi">
+                  <AIAvatar state={assistantState} size={56} live entrance />
+                </button>
+              </div>
               <div className="fa-hero-greeting">
                 <h2>{daypartGreeting()}{displayName ? `, ${displayName}` : ""}</h2>
                 <p>How can I help you?</p>
@@ -1432,7 +1407,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
                 return (
                   <article className={`fa-message is-${message.role} ${message.generationStatus ? `is-${message.generationStatus}` : ""}`} key={message.id}>
-                    <span className={`fa-avatar ${message.role === "assistant" ? "is-ai" : "is-user"}`}>{message.role === "assistant" ? <AIAvatar size={26} state={isMsgRunning ? "thinking" : isMsgFailed ? "error" : "idle"} /> : <span>You</span>}</span>
+                    <span className={`fa-avatar ${message.role === "assistant" ? "is-ai" : "is-user"}`}>{message.role === "assistant" ? <AIAvatar size={26} state={isMsgRunning ? (message.content.trim() ? "responding" : "thinking") : isMsgFailed ? "error" : "idle"} /> : <span>You</span>}</span>
                     <div className="fa-message-body">
                       <div className="fa-message-label">
                         {message.role === "assistant" ? prefs?.assistantName ?? "Folio AI" : "You"}
@@ -1441,7 +1416,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
                             {STATUS_BADGE_LABELS[taskStatus]}
                           </span>
                         )}
-                        {isMsgCancelled && !taskStatus && <em>Stopped · not counted</em>}
+                        {isMsgCancelled && !taskStatus && <em>Stopped</em>}
                       </div>
 
                       {message.content ? (
@@ -1468,7 +1443,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
                             <AlertTriangle size={14} />
                             <div>
                               <strong>{task.stage || "Task interrupted before completion"}</strong>
-                              <p>{task.errorMessage || "The AI task did not complete. Your daily message allowance was not charged."}</p>
+                              <p>{task.errorMessage || "The AI task did not complete. Any partial output was saved."}</p>
                             </div>
                           </div>
                           <div className="fa-task-error-actions">
@@ -1538,42 +1513,28 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
             </div>
           )}
 
-          {(generationError || history.error || limitReached || usageError || pendingSyncTask) && (
-            <div className={`fa-alert ${limitReached ? "is-limit" : "is-error"}`} role={limitReached ? "status" : "alert"}>
+          {(generationError || history.error || pendingSyncTask) && (
+            <div className="fa-alert is-error" role="alert">
               <AlertTriangle size={16} />
               <span>
-                {limitReached
-                  ? "Your daily Folio AI usage allowance is fully used. It resets at the displayed time. You can continue using the rest of Folio normally."
-                  : generationError || history.error
-                    ? generationError || history.error
-                    : pendingSyncTask
-                      ? "Your response is ready; account usage has not synced yet. Retry usage sync when online."
-                      : usageError}
+                {generationError || history.error
+                  ? generationError || history.error
+                  : "Your response is ready, but it hasn’t been saved to your account yet. Retry saving when you’re online."}
               </span>
               {pendingSyncTask && (
-                <button type="button" className="pj-btn is-secondary is-sm" onClick={() => void retryUsageSync()}>
-                  Retry usage sync
+                <button type="button" className="pj-btn is-secondary is-sm" onClick={() => void retryPendingSave()}>
+                  Retry saving
                 </button>
               )}
             </div>
           )}
 
           {messages.length > 0 && composer}
-          <footer className="fa-chat-foot"><ShieldCheck size={13} />Messages are processed by your own AI provider with your key. Folio history stays with your account; your provider’s usage and billing limits also apply.</footer>
+          <footer className="fa-chat-foot"><ShieldCheck size={13} />Messages are processed by your own AI provider with your key. Folio history stays with your account.</footer>
         </section>
 
         <aside className="fa-side-column">
-          <details className="fa-usage-card fa-usage-details">
-            <summary className="fa-side-heading"><span><Gauge size={15} /></span><div><h2>AI usage</h2><p>{usage ? `${usedPercent}% used today` : "Daily account allowance"}</p></div><ChevronDown size={14} /></summary>
-            {usageLoading && !usage ? <div className="fa-usage-loading"><Spinner size={14} />Syncing account usage…</div> : usage ? <>
-              <div className="fa-usage-top"><span>Daily Folio AI allowance</span><strong>{usedPercent}<small>% used today</small></strong></div>
-              <div className="fa-usage-track" role="progressbar" aria-label="Daily Folio AI usage percentage" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPercent}><i style={{ width: `${usedPercent}%` }} /></div>
-              <div className="fa-usage-subline"><span>Usage allowance resets daily</span></div>
-              <div className="fa-reset"><Moon size={13} /><span>Allowance resets <strong>{usageTime(usage.resetAt)}</strong></span></div>
-            </> : <div className="fa-usage-error"><WifiOff size={15} /><span>{usageError || "Could not sync account usage."}</span><button className="pj-link" onClick={() => void refreshUsage()}>Retry</button></div>}
-          </details>
-
-          <details ref={capabilitiesRef} className="fa-capabilities fa-advanced-details"><summary><Sparkles size={14} />What Folio AI can do</summary><p>Organize projects, tasks, ideas, calendar events, and reminders after you review a plan. Folio AI never touches the database directly or runs arbitrary SQL.</p><div className="fa-cap-status"><Check size={13} />Your AI provider · 10,000 Folio tokens per day</div><div className="fa-cap-status is-future"><ShieldCheck size={12} />Workspace changes always need your confirmation</div></details>
+          <details ref={capabilitiesRef} className="fa-capabilities fa-advanced-details"><summary><Sparkles size={14} />What Folio AI can do</summary><p>Organize projects, tasks, ideas, calendar events, and reminders after you review a plan. Folio AI never touches the database directly or runs arbitrary SQL.</p><div className="fa-cap-status"><Check size={13} />Runs on your own AI key — your provider’s own limits apply</div><div className="fa-cap-status is-future"><ShieldCheck size={12} />Workspace changes always need your confirmation</div></details>
         </aside>
       </div>
 
@@ -1604,7 +1565,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
       {onboarding && prefs && (
         <Modal title="Make Folio AI feel like yours" subtitle="You can change any of this later." onClose={() => { if (prefsInitialized) setOnboarding(false); }} className="fa-onboarding-modal">
-          <div className="fa-onboarding"><span className="fa-onboarding-avatar"><AIAvatar size={58} state="responding" /></span>
+          <div className="fa-onboarding"><span className="fa-onboarding-avatar"><AIAvatar size={64} state={moodForStyle(prefs.style)} live entrance /></span>
             <p>Give your assistant a name, a presentation, and a way of speaking. Nothing here is used to guess your gender—it’s just how your assistant presents itself.</p>
             <label className="fa-settings-field"><span>Assistant name</span><input aria-label="Assistant name" autoFocus value={prefs.assistantName} maxLength={40} onChange={event => setPrefs({ ...prefs, assistantName: event.target.value })} /></label>
             <div className="fa-settings-field"><span>Presentation</span><div className="fa-chip-row">{ASSISTANT_PRESENTATIONS.map(value => <button key={value} type="button" className={`fa-chip ${prefs.presentation === value ? "is-on" : ""}`} onClick={() => setPrefs({ ...prefs, presentation: value as AssistantPresentation })}>{value}</button>)}</div></div>
@@ -1617,7 +1578,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
       {clearConfirm && (
         <Modal title="Start a new conversation?" subtitle="Your current chat is saved and stays in your history." onClose={() => setClearConfirm(false)} className="fa-clear-modal">
-          <div className="fa-clear-content"><span><MessageSquare size={22} /></span><p>Start a fresh conversation? This chat stays in your history — reopen or delete it any time. Your account-wide AI usage stays unchanged.</p></div>
+          <div className="fa-clear-content"><span><MessageSquare size={22} /></span><p>Start a fresh conversation? This chat stays in your history — reopen or delete it any time.</p></div>
           <div className="modal-footer"><button className="pj-btn is-secondary" onClick={() => setClearConfirm(false)}>Keep chatting</button><button className="pj-btn is-primary" onClick={() => { void startNewConversation(); setClearConfirm(false); }}><Plus size={14} />New conversation</button></div>
         </Modal>
       )}

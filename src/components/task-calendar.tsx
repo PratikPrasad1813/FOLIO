@@ -226,17 +226,23 @@ export function TaskCalendar({ actions, tasks, persistKey, showProjects = false,
     };
   }, [focusEvent, google?.events, onFocusHandled]);
 
-  // Google sends the user back to /calendar?google=… — surface the result once, then clean the URL.
+  // Google sends the user back to /calendar?google=… — show the result once (as soon as the
+  // connection status has loaded), then clean the URL.
+  const returnHandled = useRef(false);
   useEffect(() => {
-    if (!google?.status.connected) return;
+    if (!google || google.loading || returnHandled.current) return;
     const params = new URLSearchParams(window.location.search);
     const flag = params.get("google");
     if (!flag) return;
-    if (flag === "connected") void google.sync(false).then(() => google.setMessage(null));
-    else google.setMessage({ tone: "error", text: params.get("message") ?? "Google Calendar wasn’t connected." });
+    returnHandled.current = true;
+    if (flag === "connected") {
+      void google.sync(false);
+    } else {
+      google.setMessage({ tone: "error", text: params.get("message") ?? "Google Calendar wasn’t connected." });
+    }
     window.history.replaceState(null, "", window.location.pathname);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once when Google redirects back
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when Google has redirected back and the status has loaded
+  }, [google?.loading]);
 
   return (
     <div className={`tk-cal is-${mode}`}>

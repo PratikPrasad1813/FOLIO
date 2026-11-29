@@ -1,0 +1,107 @@
+/* ==========================================================================
+   Google Calendar — "before you go to Google" page, and the "return to Folio"
+   page shown in the browser after a desktop connection. Theme tokens only, so
+   light and dark both follow the rest of Folio.
+   ========================================================================== */
+.gcn-page {
+  position: fixed; inset: 0; z-index: 400; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  background: var(--background); color: var(--text); outline: none;
+}
+.gcn-inner { max-width: 920px; margin: 0 auto; padding: 24px clamp(16px, 4vw, 36px) 56px; }
+.gcn-back {
+  display: inline-flex; align-items: center; gap: 7px; padding: 8px 10px 8px 0; border: 0; background: none;
+  color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+.gcn-back:hover:not(:disabled) { color: var(--heading); }
+.gcn-back:focus-visible, .gcn-page a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+.gcn-head { margin-top: 22px; }
+.gcn-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--accent-soft); color: var(--accent-strong); }
+.gcn-head h1 { max-width: 21em; text-wrap: balance; margin: 18px 0 0; color: var(--heading); font-size: clamp(27px, 4.2vw, 38px); line-height: 1.12; letter-spacing: -0.035em; font-weight: 660; }
+.gcn-lead { max-width: 62ch; text-wrap: pretty; margin: 16px 0 0; color: var(--text-soft); font-size: 16.5px; line-height: 1.7; }
+.gcn-lead strong { color: var(--heading); font-weight: 650; }
+
+.gcn-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: start; margin-top: 40px; }
+.gcn-page h2 { margin: 0 0 12px; color: var(--heading); font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; }
+.gcn-steps ol { display: flex; flex-direction: column; gap: 22px; margin: 0; padding: 0; list-style: none; }
+.gcn-steps li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 14px; }
+.gcn-num { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--on-ink); font-size: 13px; font-weight: 650; }
+.gcn-steps strong { display: block; color: var(--heading); font-size: 15.5px; font-weight: 640; line-height: 28px; }
+.gcn-steps p { margin: 2px 0 0; max-width: 48ch; color: var(--muted); font-size: 14.5px; line-height: 1.65; }
+
+.gcn-preview { margin: 0; }
+.gcn-shot {
+  display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); box-shadow: var(--shadow-md);
+}
+.gcn-shot-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--tone-amber-soft); color: var(--tone-amber); }
+.gcn-shot b { margin-top: 4px; color: var(--heading); font-size: 14.5px; font-weight: 650; }
+.gcn-shot i { display: block; height: 7px; border-radius: 4px; background: var(--surface-3); }
+.gcn-shot i.is-short { width: 58%; }
+.gcn-shot-row { margin-top: 2px; }
+.gcn-shot-then { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.gcn-shot-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gcn-hot {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 10px; border-radius: 9px;
+  background: var(--accent-soft); color: var(--accent-strong); font-size: 12.5px; font-weight: 640; overflow-wrap: anywhere;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.gcn-hot em {
+  display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--ink); color: var(--on-ink); font-size: 10.5px; font-style: normal; font-weight: 700;
+}
+.gcn-shot-btn { padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 9px; color: var(--text-soft); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.gcn-preview figcaption { margin-top: 10px; color: var(--faint); font-size: 12.5px; line-height: 1.5; }
+
+.gcn-facts { display: flex; flex-direction: column; gap: 30px; max-width: 680px; margin-top: 44px; padding-top: 34px; border-top: 1px solid var(--border); }
+.gcn-facts p { margin: 0; color: var(--text-soft); font-size: 15px; line-height: 1.75; }
+.gcn-facts strong { color: var(--heading); font-weight: 640; }
+.gcn-page a { color: var(--accent-strong); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.gcn-page a svg { display: inline; margin: -2px 4px 0 0; vertical-align: middle; }
+.gcn-list { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gcn-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; color: var(--text-soft); font-size: 15px; line-height: 1.7; }
+.gcn-list svg { margin-top: 4px; color: var(--accent-strong); }
+
+.gcn-alert {
+  display: flex; align-items: flex-start; gap: 10px; margin-top: 28px; padding: 12px 14px; border-radius: 12px;
+  background: var(--tone-red-soft); color: var(--tone-red); font-size: 14px; line-height: 1.55;
+}
+.gcn-alert svg { flex: none; margin-top: 2px; }
+.gcn-actions {
+  position: sticky; bottom: 16px; z-index: 1; display: flex; flex-direction: column; gap: 12px; margin-top: 36px; padding: 18px 20px;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+  /* the solid halo keeps text from peeking out around the bar while the page scrolls under it */
+  box-shadow: 0 0 0 16px var(--background), var(--shadow-lg);
+}
+.gcn-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.gcn-hint { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.gcn-wait-line { display: flex; align-items: center; gap: 9px; margin: 0; color: var(--text); font-size: 14.5px; font-weight: 600; }
+.gcn-foot { max-width: 680px; margin: 26px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+
+@media (max-width: 800px) {
+  .gcn-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .gcn-preview { max-width: 360px; }
+}
+@media (max-width: 520px) {
+  .gcn-buttons .pj-btn { flex: 1 1 100%; justify-content: center; }
+}
+
+/* ---- "Return to Folio" page (system browser, after a desktop connection) ---- */
+.gcd-wrap { display: grid; place-items: center; min-height: 100dvh; padding: 24px; background: var(--background); }
+.gcd-card {
+  width: 100%; max-width: 440px; padding: 36px 30px 30px; border: 1px solid var(--border); border-radius: 20px;
+  background: var(--surface); box-shadow: var(--shadow-md); text-align: center;
+}
+.gcd-logo { display: inline-block; margin-bottom: 20px; color: var(--heading); }
+.gcd-status { display: grid; place-items: center; width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 50%; }
+.gcd-card.is-ok .gcd-status { background: var(--tone-green-soft); color: var(--tone-green); }
+.gcd-card.is-error .gcd-status { background: var(--tone-red-soft); color: var(--tone-red); }
+.gcd-card h1 { margin: 0; color: var(--heading); font-size: 22px; line-height: 1.25; letter-spacing: -0.02em; font-weight: 660; }
+.gcd-card p { margin: 10px 0 22px; color: var(--text-soft); font-size: 14.5px; line-height: 1.65; }
+.gcd-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 22px; border-radius: 12px;
+  background: var(--ink); color: var(--on-ink); font-size: 14px; font-weight: 620; text-decoration: none;
+}
+.gcd-button:hover { background: var(--ink-hover); }
+.gcd-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gcd-card small { display: block; margin-top: 16px; color: var(--muted); font-size: 12.5px; line-height: 1.55; }

@@ -433,10 +433,6 @@
 .fl-plan li i { width: 6px; height: 6px; border-radius: 9999px; background: #7c4dd6; flex-shrink: 0; }
 .fl-plan-foot { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--fl-line); }
 .fl-plan-foot .fl-btn { margin-left: auto; }
-.fl-usage { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 10.5px; color: var(--fl-ink-40); }
-.fl-usage-track { flex: 1; height: 5px; border-radius: 9999px; background: rgba(0,0,0,.08); overflow: hidden; }
-.fl-usage-track i { display: block; width: 68%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--fl-blue), #62aef0); }
-
 /* ---------- Security grid ---------- */
 .fl-sec-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .fl-sec-card { background: #fff; border: 1px solid var(--fl-line); border-radius: var(--fl-radius-card); padding: 22px; }
@@ -674,9 +670,7 @@
 .folio-landing.is-fl-dark .fl-bubble.is-ai { background: var(--fl-card-hi); color: var(--fl-ink-95); }
 .folio-landing.is-fl-dark .fl-plan-head { background: rgba(255, 255, 255, 0.04); }
 .folio-landing.is-fl-dark .fl-plan li i { background: #a78bfa; }
-.folio-landing.is-fl-dark .fl-usage-track { background: rgba(255, 255, 255, 0.12); }
-
-/* open source + banner + footer */
+.folio-landing.is-fl-dark /* open source + banner + footer */
 .folio-landing.is-fl-dark .fl-oss-links a:hover { background: rgba(59, 145, 244, 0.2); }
 .folio-landing.is-fl-dark .fl-banner { background: rgba(47, 158, 91, 0.12); border-bottom-color: rgba(47, 158, 91, 0.3); }
 .folio-landing.is-fl-dark .fl-banner-inner,

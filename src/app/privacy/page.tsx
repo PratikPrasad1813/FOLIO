@@ -46,8 +46,8 @@ export default function PrivacyPage() {
             route your own requests; it is not shared with other accounts.
           </p>
           <p>
-            Folio enforces a 10,000-token daily allowance per user and stores usage metadata for that limit. This
-            allowance is separate from your provider’s rate limits and any billing enabled for your own API key.
+            Folio does not count or limit your AI use. Your provider’s own rate limits and any billing enabled
+            for your own API key apply.
             Folio action plans are proposals: workspace changes use the existing validation
             and confirmation flow.
           </p>

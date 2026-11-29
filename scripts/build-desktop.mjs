@@ -51,6 +51,7 @@ const EXCLUDED_PATHS = [
   "recover",
   "verify-email",
   "desktop-auth", // web-side pairing station, opened in the SYSTEM browser
+  "google-connected", // "return to Folio" page shown in the system browser after Google Calendar consent
   // Marketing / informational surfaces (web-only).
   "docs",
   "download",

@@ -16,7 +16,7 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { AIUsageError } from "@/lib/folio-ai/usage";
+import { AIRequestError } from "@/lib/folio-ai/errors";
 import { FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 
 export type BYOKProviderId = "anthropic" | "openai" | "openrouter" | "google";
@@ -107,13 +107,13 @@ export function requireBYOKConfig(request: Request): BYOKConfig {
   const modelRaw = (request.headers.get(HEADER_MODEL) ?? "").trim();
 
   if (!apiKey) {
-    throw new AIUsageError("Please provide an API key in AI Settings.", 400, "api_key_required");
+    throw new AIRequestError("Please provide an API key in AI Settings.", 400, "api_key_required");
   }
   if (apiKey.length < 8 || apiKey.length > 512) {
-    throw new AIUsageError("Please provide an API key in AI Settings.", 400, "api_key_required");
+    throw new AIRequestError("Please provide an API key in AI Settings.", 400, "api_key_required");
   }
   if (!isBYOKProviderId(providerRaw)) {
-    throw new AIUsageError("Please provide an API key in AI Settings.", 400, "api_key_required");
+    throw new AIRequestError("Please provide an API key in AI Settings.", 400, "api_key_required");
   }
   const meta = BYOK_PROVIDERS[providerRaw];
   const model = modelRaw && modelRaw.length <= 200 ? modelRaw : meta.defaultModel;
@@ -150,22 +150,22 @@ export function createBYOKClient(config: BYOKConfig): { kind: "anthropic"; clien
 
 /**
  * Translates provider SDK failures (rejected keys, rate limits, bad requests)
- * into AIUsageErrors so every BYOK provider surfaces the same calm, actionable
+ * into AIRequestErrors so every BYOK provider surfaces the same calm, actionable
  * message. Unknown or non-HTTP failures fall through unchanged to the generic
  * handler in @/lib/folio-ai/http.
  */
 function wrapProviderError(error: unknown): unknown {
-  if (error instanceof AIUsageError) return error;
+  if (error instanceof AIRequestError) return error;
   const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 0;
   if (status < 400) return error; // includes AbortError and network teardown
   const raw = error instanceof Error ? error.message : String(error);
   if (status === 401 || status === 403 || /api[ _-]?key|unregistered|authentication/i.test(raw)) {
-    return new AIUsageError("Your AI provider rejected the API key. Check the provider and key in AI Settings.", 502, "provider_auth_error");
+    return new AIRequestError("Your AI provider rejected the API key. Check the provider and key in AI Settings.", 502, "provider_auth_error");
   }
   if (status === 429) {
-    return new AIUsageError("Your AI provider is rate limiting this key. Wait a moment and try again.", 502, "provider_rate_limited");
+    return new AIRequestError("Your AI provider is rate limiting this key. Wait a moment and try again.", 502, "provider_rate_limited");
   }
-  return new AIUsageError("Your AI provider could not complete this request. Try again or pick another model in AI Settings.", 502, "provider_error");
+  return new AIRequestError("Your AI provider could not complete this request. Try again or pick another model in AI Settings.", 502, "provider_error");
 }
 
 export interface StreamChatOptions {
@@ -309,7 +309,7 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 
 function coercePlan(parsed: unknown): WorkspaceAIPlan {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new AIUsageError("The AI response could not be parsed as a workspace plan.", 502, "invalid_model_json");
+    throw new AIRequestError("The AI response could not be parsed as a workspace plan.", 502, "invalid_model_json");
   }
   const record = parsed as Record<string, unknown>;
   const intent = WORKSPACE_AI_INTENTS.includes(record.intent as WorkspaceAIIntent)
@@ -349,7 +349,7 @@ function coercePlan(parsed: unknown): WorkspaceAIPlan {
     });
   }
   if (!tasks.length) {
-    throw new AIUsageError("The AI response did not include any usable tasks.", 502, "invalid_model_json");
+    throw new AIRequestError("The AI response did not include any usable tasks.", 502, "invalid_model_json");
   }
 
   const summary = String(record.summary ?? "").trim().slice(0, 600) || `Prepared ${tasks.length} task${tasks.length === 1 ? "" : "s"} for your workspace.`;
@@ -407,13 +407,13 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
   }
 
   if (!raw) {
-    throw new AIUsageError("The AI returned an empty response. Try rephrasing the request.", 502, "empty_model_response");
+    throw new AIRequestError("The AI returned an empty response. Try rephrasing the request.", 502, "empty_model_response");
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(sanitizeJsonPayload(raw));
   } catch {
-    throw new AIUsageError("The AI response was not valid JSON. Try again or pick another model.", 502, "invalid_model_json");
+    throw new AIRequestError("The AI response was not valid JSON. Try again or pick another model.", 502, "invalid_model_json");
   }
   return coercePlan(parsed);
 }

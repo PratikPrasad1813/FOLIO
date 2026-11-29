@@ -55,6 +55,12 @@ export function DesktopDeepLinkListener() {
       for (const rawUrl of urls) {
         try {
           const url = new URL(rawUrl);
+          if (url.protocol === "folio:" && url.hostname === "google") {
+            // The browser step of a Google Calendar connection is over; the
+            // connect page re-checks the connection straight away.
+            window.dispatchEvent(new CustomEvent("folio:google-return"));
+            continue;
+          }
           const code = url.searchParams.get("code");
           if (url.protocol === "folio:" && url.hostname === "auth" && code && /^[a-f0-9]{64}$/.test(code)) {
             void exchangeCode(code);

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Calendar, CalendarCheck2, CalendarClock, CalendarOff, Check, ChevronDown, Clock3, ExternalLink, Loader2, Lock, RefreshCw ,ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { dateKey, formatDate, timeAgo } from "@/lib/types";
 import { Modal } from "@/components/ui";
+import { GOOGLE_CHANGED_EVENT, openGoogleConnectNotice } from "@/components/integrations/google-connect-notice";
 
 /* ------------------------------------------------------------------ */
 /* types + hook                                                        */
@@ -52,6 +53,17 @@ export function useGoogleIntegration() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // The "before you go to Google" page (and the desktop deep link) announce when a connection finished.
+  useEffect(() => {
+    const onChanged = () => {
+      void refresh().then((data) => {
+        if (data?.connected) setMessage({ tone: "success", text: "Google Calendar is connected." });
+      });
+    };
+    window.addEventListener(GOOGLE_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(GOOGLE_CHANGED_EVENT, onChanged);
+  }, [refresh]);
 
   const loadEvents = useCallback(async (from: string, to: string) => {
     try {
@@ -112,8 +124,9 @@ export function useGoogleIntegration() {
   return { status, loading, syncing, message, setMessage, events, refresh, loadEvents, sync, updateCalendar, setWriteEnabled, disconnect };
 }
 
-export function connectUrl(write: boolean, upgrade = false) {
-  return `/api/integrations/google/connect?${new URLSearchParams({ ...(write ? { write: "1" } : {}), ...(upgrade ? { upgrade: "1" } : {}) })}`;
+/** Every way into Google Calendar consent goes through the "before you go to Google" page first. */
+export function startGoogleConnect(write: boolean, upgrade = false) {
+  openGoogleConnectNotice({ write, upgrade });
 }
 
 /* ------------------------------------------------------------------ */
@@ -166,7 +179,7 @@ export function GoogleCalendarCard({ integration, compact = false }: { integrati
         <div className="gcal-alert" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
           <div><strong>Access needs renewing.</strong><span>{status.connectionError ?? "Google revoked access or the permission expired."}</span></div>
-          <a className="pj-btn is-primary is-sm" href={connectUrl(Boolean(status.writeEnabled), true)}>Reconnect</a>
+          <button type="button" className="pj-btn is-primary is-sm" onClick={() => startGoogleConnect(Boolean(status.writeEnabled), true)}>Reconnect</button>
         </div>
       )}
 
@@ -185,8 +198,9 @@ export function GoogleCalendarCard({ integration, compact = false }: { integrati
             <li><ShieldCheck size={14} aria-hidden="true" /><span><strong>See your calendars and events</strong> — read-only, so Folio can display them.</span></li>
             <li><Lock size={14} aria-hidden="true" /><span><strong>Create and edit events</strong> — only if you turn it on later, and only for events you choose.</span></li>
           </ul>
+          <p className="gcal-hint">Google will show a “not verified” notice for Folio first. The next page explains why and exactly what to click.</p>
           <div className="gcal-actions">
-            <a className="pj-btn is-primary" href={connectUrl(false)}><Calendar size={15} aria-hidden="true" />Connect Google Calendar</a>
+            <button type="button" className="pj-btn is-primary" onClick={() => startGoogleConnect(false)}><Calendar size={15} aria-hidden="true" />Connect Google Calendar</button>
           </div>
         </>
       ) : (
@@ -241,7 +255,7 @@ export function GoogleCalendarCard({ integration, compact = false }: { integrati
               <section>
                 <h4><CalendarCheck2 size={14} aria-hidden="true" />Event access</h4>
                 <label className="gcal-toggle">
-                  <input type="checkbox" checked={Boolean(status.canWrite)} onChange={(event) => { void (async () => { const result = await setWriteEnabled(event.target.checked); if (result.upgradeRequired) window.location.href = connectUrl(true, true); })(); }} />
+                  <input type="checkbox" checked={Boolean(status.canWrite)} onChange={(event) => { void (async () => { const result = await setWriteEnabled(event.target.checked); if (result.upgradeRequired) startGoogleConnect(true, true); })(); }} />
                   <span className="pe-switch" aria-hidden="true" />
                   <span><strong>Let Folio create and edit events</strong><small>Requests Google’s event-write permission. Folio never creates events automatically — you pick which tasks become events.</small></span>
                 </label>

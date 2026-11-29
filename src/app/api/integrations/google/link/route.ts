@@ -1,3 +1,4 @@
+import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { googleEvents, tasks } from "@/db/schema";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Links a Folio task to an existing Google event (stable mapping by Google event ID). */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const body = (await request.json().catch(() => null)) as { eventId?: unknown; taskId?: unknown } | null;
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
 }
 
 /** Removes the link. The Google event and the Folio task both stay. */
-export async function DELETE(request: Request) {
+async function handleDELETE(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Folio blocked that request because it did not come from the Folio app. Please reload the page and try again." }, { status: 403 });
   const user = await requireUser();
   const body = (await request.json().catch(() => null)) as { eventId?: unknown } | null;
@@ -34,3 +35,8 @@ export async function DELETE(request: Request) {
   if (!updated) return Response.json({ error: "That Google event isn’t in your workspace." }, { status: 404 });
   return Response.json({ event: updated });
 }
+
+/* Desktop app access: Bearer sign-in plus CORS (see src/lib/sync-auth.ts). */
+export const POST = withDesktopCors(handlePOST);
+export const DELETE = withDesktopCors(handleDELETE);
+export function OPTIONS(request: Request): Response { return desktopCorsPreflight(request); }

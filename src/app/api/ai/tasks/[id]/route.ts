@@ -3,9 +3,9 @@ import { requireUser } from "@/lib/auth";
 import { aiError, aiJson, parseSmallJson, requireAIUser } from "@/lib/folio-ai/http";
 import { getAITaskById, updateAITaskProgress } from "@/lib/folio-ai/tasks-service";
 import { AI_TASK_STATUSES, type AIActionResult, type AITaskStatus } from "@/lib/folio-ai/types";
-import { AIUsageError } from "@/lib/folio-ai/usage";
+import { AIRequestError } from "@/lib/folio-ai/errors";
+import { legacyUsage } from "@/lib/folio-ai/legacy-usage";
 import { SearchInputError } from "@/lib/search-types";
-import { maxReservedTokensForModel } from "@/lib/folio-ai/config";
 
 export const dynamic = "force-dynamic";
 
@@ -39,19 +39,19 @@ async function handlePATCH(request: Request, context: { params: Promise<{ id: st
       "stage",
       "partialContent",
       "tokenCount",
-      "usageTokens",
+      "usageTokens", // accepted and ignored so apps older than V1.5 do not get an error
       "plan",
       "results",
       "errorMessage",
     ];
     if (Object.keys(body).some(key => !allowedKeys.includes(key))) {
-      throw new AIUsageError("Unexpected field in AI task update.", 400, "invalid_fields");
+      throw new AIRequestError("Unexpected field in AI task update.", 400, "invalid_fields");
     }
 
     let status: AITaskStatus | undefined;
     if (body.status !== undefined) {
       if (typeof body.status !== "string" || !AI_TASK_STATUSES.includes(body.status as AITaskStatus)) {
-        throw new AIUsageError("Invalid AI task status.", 400, "invalid_status");
+        throw new AIRequestError("Invalid AI task status.", 400, "invalid_status");
       }
       status = body.status as AITaskStatus;
     }
@@ -78,14 +78,6 @@ async function handlePATCH(request: Request, context: { params: Promise<{ id: st
         throw new SearchInputError("Invalid token count.");
       }
       tokenCount = Math.floor(body.tokenCount);
-    }
-
-    let usageTokens: number | undefined;
-    if (body.usageTokens !== undefined) {
-      if (typeof body.usageTokens !== "number" || !Number.isSafeInteger(body.usageTokens) || body.usageTokens < 0 || body.usageTokens > maxReservedTokensForModel(task.modelId)) {
-        throw new SearchInputError("Invalid local token usage.");
-      }
-      usageTokens = body.usageTokens;
     }
 
     let plan: { actions: { id: string; params: Record<string, unknown> }[] } | null | undefined;
@@ -117,13 +109,12 @@ async function handlePATCH(request: Request, context: { params: Promise<{ id: st
       stage,
       partialContent,
       tokenCount,
-      usageTokens,
       plan,
       results,
       errorMessage,
     });
 
-    return aiJson(updated);
+    return aiJson({ ...updated, usage: legacyUsage() });
   } catch (error) {
     return aiError(error);
   }

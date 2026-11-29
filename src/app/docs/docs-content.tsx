@@ -43,6 +43,8 @@ export const chapters = [
     id: "calendar-sync",
     title: "5. Google Calendar sync",
     sections: [
+      ["google-warning", "“Not verified” warning"],
+      ["desktop-google", "Connecting from the desktop app"],
       ["google-setup", "Google Cloud setup"],
       ["sync-engine", "Incremental synchronization"],
       ["sync-resilience", "Errors and recovery"],
@@ -296,14 +298,27 @@ GET /api/auth/oauth/{provider}/callback
   creates web session or a short-lived desktop handoff.
 
 GET  /api/integrations/google
-GET  /api/integrations/google/connect
+GET  /api/integrations/google/connect[?write=1][&upgrade=1][&ack=1][&handoff=<token>]
+     Web: without ack=1 it sends people to /calendar?connect=google, which opens
+     Folio's explanation page first; with ack=1 it redirects to Google.
+     handoff=<token>: one-time link made for the desktop app (see below).
+POST /api/integrations/google/connect-link
+     Desktop (Bearer): returns { url } — a signed, single-use link (10 minutes)
+     that the app opens in the system browser.
 GET  /api/integrations/google/callback
+     Finishes the connection. Web: back to /calendar?google=<outcome>.
+     Desktop link: /google-connected?status=…&code=<outcome>.
 GET  /api/integrations/google/calendars
 POST /api/integrations/google/calendars
 POST /api/integrations/google/events
 PUT  /api/integrations/google/events
 POST /api/integrations/google/sync[?full=1]
   Authenticated routes return JSON; mutating routes enforce same-origin checks.
+  The desktop app calls them with its Bearer sign-in (CORS is answered for the
+  desktop origins only).
+GET  /api/ai/usage
+  Kept only for desktop apps older than V1.5. Always returns "nothing used";
+  Folio AI has no usage limits and stores no usage.
 
 POST /api/auth/desktop/exchange
   Request: { code: 64 lowercase hexadecimal characters }
@@ -626,7 +641,7 @@ export function DocsChapterContent({ chapterId }: { chapterId: ChapterId }) {
                      └─────────────────────┘
 
 Google OAuth / Calendar API ◄──── encrypted server-side integration
-BYOK AI provider           ◄──── authenticated server route; Folio enforces a 10,000-token daily allowance
+BYOK AI provider           ◄──── authenticated server route; your own key, no Folio usage limit
 
 ┌──────────────────────── Tauri v2 desktop ───────────────────────────────┐
 │ Rust host + native WebView (WebView2 / WKWebView / WebKitGTK)           │
@@ -682,7 +697,7 @@ BYOK AI provider           ◄──── authenticated server route; Folio enf
                     {[
                       ["DATABASE_URL", "PostgreSQL connection string used by the server pool and migration tools. Keep it server-only."],
                       ["FOLIO_ENCRYPTION_KEY", "Stable secret for AES-256-GCM token sealing and HMAC state signing. Generate randomly; never expose with NEXT_PUBLIC_."],
-                      ["APP_URL", "Canonical HTTPS origin in production; used by OAuth provider readiness checks and outbound URLs."],
+                      ["APP_URL", "Canonical HTTPS origin in production; used by OAuth provider readiness checks, outbound URLs, and the Google Calendar redirect and return links. Set it on hosts that run behind a proxy (such as Render) so redirects never use the server’s internal address."],
                       ["NEXT_PUBLIC_APP_URL", "Public app origin used for selected redirect construction. Anything with this prefix is bundled for clients; never put secrets here."],
                       ["GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET", "OAuth web-client credentials used by Google Calendar connect and Google sign-in."],
                       ["GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET", "OAuth app credentials for GitHub sign-in."],
@@ -825,13 +840,54 @@ function milestoneProgress(milestone: Milestone, tasks: Task[]) {
             {chapterId === "calendar-sync" && (
             <section id="calendar-sync" className="scroll-mt-24">
               <ChapterTitle number="05" title="Native Google Calendar Bi-Directional Synchronization" lead="Calendar integration is an explicit, revocable OAuth capability. Folio first requests calendar read access; event-write access is a separate incremental grant. The server stores encrypted credentials and a bounded mirror of selected calendars and events." />
+              <SectionTitle id="google-warning">“Google hasn’t verified this app”: why it appears and how to continue</SectionTitle>
+              <p className="leading-8">When you connect Google Calendar, Google shows a warning screen before its permission page. The cause is Google’s app review, called <strong>verification</strong>. An app that asks to read people’s calendars has to pass it, and Folio is an independent open-source project that has not completed it yet. Until an app is verified, Google puts this screen in front of it for every account, whatever the app actually does. The screen is about the review status; it does not mean Google found a problem. Folio’s code is public, so you can read exactly what it does and which permissions it asks for in <code>src/lib/google.ts</code>.</p>
+              <p className="mt-4 leading-8">Because the screen worries people who do not know why it appears, Folio never sends anyone to Google without explaining it first. Pressing <strong>Connect Google Calendar</strong> opens a page that says what Google will show, which buttons to press, what Folio can and cannot see, and how to undo it. Nothing is sent to Google until you press <strong>Continue to Google</strong> (web) or <strong>Continue in my browser</strong> (desktop).</p>
+              <h4 className="mt-7 text-base font-semibold text-white">What to click</h4>
+              <ol className="my-4 list-decimal space-y-2 pl-6 leading-7">
+                <li>In Folio, open <strong>Calendar</strong> (or <strong>Settings → Integrations</strong>) and choose <strong>Connect Google Calendar</strong>.</li>
+                <li>Read Folio’s page, then press <strong>Continue to Google</strong>.</li>
+                <li>On Google’s screen, choose the account whose calendar you want to see in Folio.</li>
+                <li>Google says <strong>“Google hasn’t verified this app”</strong>. Click the small <strong>Advanced</strong> link near the bottom. Do not press <strong>Back to safety</strong>; that cancels the connection.</li>
+                <li>Click <strong>Go to your-folio-address (unsafe)</strong>. Google adds “unsafe” to every app it has not reviewed.</li>
+                <li>Read the permission list and press <strong>Continue</strong> (or <strong>Allow</strong>). You return to Folio and your events appear after a moment.</li>
+              </ol>
+              <div className="my-6 overflow-x-auto rounded-xl border border-slate-800">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead className="bg-slate-900 text-xs uppercase tracking-wide text-slate-400"><tr><th className="p-3">Permission</th><th className="p-3">When it is asked</th><th className="p-3">What it allows</th></tr></thead>
+                  <tbody className="divide-y divide-slate-800">
+                    <tr><th className="whitespace-nowrap p-3 align-top font-mono text-xs text-violet-200">calendar.readonly</th><td className="p-3 leading-6 text-slate-400">Always, when you connect</td><td className="p-3 leading-6 text-slate-400">See your calendars and their events. Nothing is changed.</td></tr>
+                    <tr><th className="whitespace-nowrap p-3 align-top font-mono text-xs text-violet-200">calendar.events</th><td className="p-3 leading-6 text-slate-400">Only if you turn on event writing later; Google asks separately</td><td className="p-3 leading-6 text-slate-400">Create and edit events from Folio.</td></tr>
+                    <tr><th className="whitespace-nowrap p-3 align-top text-xs text-slate-300">Everything else</th><td className="p-3 leading-6 text-slate-400">Never</td><td className="p-3 leading-6 text-slate-400">Folio does not ask for Gmail, Drive, contacts, or your password.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="leading-8">To disconnect, open <strong>Settings → Integrations → Manage connection → Disconnect</strong>. To remove access from Google’s side, open <code>myaccount.google.com/permissions</code>, choose Folio, and remove access. Nothing in your Google Calendar is deleted either way. Everything else in Folio works without Google Calendar, so skipping the connection costs nothing.</p>
+              <Callout kind="Note" title="“Access blocked” instead of the warning">
+                If Google shows <strong>“Access blocked: Folio has not completed the Google verification process”</strong> or <strong>Error 403: access_denied</strong>, the Google Cloud project is in <em>Testing</em> mode and your Google account is not on its test-user list. This is a project setting, not something you did wrong. On the hosted app, open an issue on GitHub and ask to be added. If you host Folio yourself, add the account under <strong>Google Auth platform → Audience → Test users</strong>, or publish the consent screen.
+              </Callout>
+              <Callout kind="Tip" title="For people who host Folio themselves">
+                The warning cannot be removed from Folio’s side; only Google’s review (or keeping the project private to listed test users or one Workspace organization) changes it. The explanation page lives in <code>src/components/integrations/google-connect-notice.tsx</code> and shows your own address, taken from the browser, so a self-hosted copy explains itself correctly. Do not promise people a verification date; Google decides that.
+              </Callout>
+
+              <SectionTitle id="desktop-google">Connecting from the desktop app</SectionTitle>
+              <p className="leading-8">The desktop app has no Google session of its own, and Google does not allow sign-in inside an embedded window, so the connection is finished in the system browser and the app notices when it is done. Before V1.5 the button opened an address inside the app that did not exist there, which sent people to the overview page; that path is gone.</p>
+              <ol className="my-4 list-decimal space-y-2 pl-6 leading-7">
+                <li>The app shows the same explanation page, then calls <code>POST /api/integrations/google/connect-link</code> with its Bearer sign-in.</li>
+                <li>The server returns <code>{`{ url }`}</code>: a link signed with <code>FOLIO_ENCRYPTION_KEY</code> that carries the account, the purpose, and a one-time id. It is valid for 10 minutes and works once; the id is recorded when it is first used.</li>
+                <li>The app opens the link in the default browser. The browser goes through Google (including the warning above) and Folio’s callback finishes the connection for that account.</li>
+                <li>The browser shows <code>/google-connected</code>, which says whether it worked and opens <code>folio://google</code> to bring the app forward. The page only shows fixed messages chosen by a short outcome code, never text taken from the address.</li>
+                <li>Meanwhile the app checks the connection every 3 seconds for up to 10 minutes, and again when the window regains focus or the deep link arrives. When it sees <em>Connected</em> it closes the explanation page and starts the first sync.</li>
+              </ol>
+              <p className="leading-8">Redirects use the public address of the site: <code>NEXT_PUBLIC_APP_URL</code> or <code>APP_URL</code> first, then the forwarded host, then the <code>Host</code> header (ignoring <code>0.0.0.0</code>), and only then the request address. This matters on hosts such as Render, where the server sees its own internal address (<code>0.0.0.0:10000</code>); earlier versions could send people back to that unreachable address after Google.</p>
+
               <SectionTitle id="google-setup">Google Cloud configuration and scopes</SectionTitle>
               <ol className="my-5 list-decimal space-y-2 pl-6 leading-7">
                 <li>Create a Google Cloud project, enable Google Calendar API, and configure the OAuth consent screen with an accurate app name, privacy policy, support contact, and requested scopes.</li>
                 <li>Create a Web application OAuth client and register the exact redirect URI <code>https://your-host/api/integrations/google/callback</code> (or the configured <code>GOOGLE_REDIRECT_URI</code>).</li>
                 <li>Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> on the server only. Use HTTPS in production and keep provider credentials out of client bundles.</li>
                 <li>On initial connect, Folio requests <code>https://www.googleapis.com/auth/calendar.readonly</code>. When the user enables writes, it requests the incremental <code>https://www.googleapis.com/auth/calendar.events</code> scope separately.</li>
-                <li>Publish the consent screen or add test accounts as required by the project’s publishing state and Google’s current verification policy.</li>
+                <li>Publish the consent screen or add test accounts as required by the project’s publishing state and Google’s current verification policy. Until the app is verified, people will see Google’s “not verified” screen (explained above).</li>
               </ol>
               <p className="leading-8">Read-only first is a least-privilege product decision. The scope change is reflected in <code>writeEnabled</code>; event create/update endpoints refuse writes if permission has not been granted. Explain the scope at the point of consent and provide a disconnect action that revokes provider access and clears local secrets.</p>
 
@@ -923,8 +979,8 @@ folio_ai_key_openai            // user's own OpenAI key (sk-…)
 folio_ai_key_openrouter        // user's own OpenRouter key (sk-or-…)
 folio_ai_key_google            // user's own Google AI Studio key (AIza…)
 folio_ai_model_<provider>      // optional model override per provider`}/>
-              <p className="mt-4 leading-8">The <code>/api/ai/generate</code> route authenticates the Folio user, accepts only a bounded message context, requires an active owned task, and atomically claims that task before contacting the user’s provider. This makes the provider request one-shot per task, preventing duplicate retries from generating extra upstream calls. The route converts the provider’s native stream into provider-neutral server-sent events for the browser, propagates cancellation, and records usage observed from the provider before the stream is considered complete. A structured companion endpoint, <code>/api/ai/plan</code>, calls <code>executeWorkspaceAI</code> in <code>src/lib/folio-ai/byok-service.ts</code> to return a validated JSON plan with an <code>intent</code> of <code>create_task</code>, <code>create_project</code>, <code>decompose_goal</code>, or <code>plan_schedule</code>.</p>
-              <p className="mt-4 leading-8">Folio enforces a 10,000-token daily allowance per user with database-backed reservations. Each generation reserves at most 4,096 tokens, accepts at most the matching bounded input budget, and asks the provider for no more than 1,024 output tokens. Folio records provider-reported usage when available and settles unused reservation capacity after completion; the client only receives a percentage. Folio’s allowance is not the provider’s billing or project-level quota: every user remains subject to the rate limits, terms, and any billing enabled on their own API key.</p>
+              <p className="mt-4 leading-8">The <code>/api/ai/generate</code> route authenticates the Folio user, accepts only a bounded message context, requires an active owned task, and atomically claims that task before contacting the user’s provider. This makes the provider request one-shot per task, preventing duplicate retries from generating extra upstream calls. The route converts the provider’s native stream into provider-neutral server-sent events for the browser, propagates cancellation, and passes on the token counts the provider reports so the chat can show how long a reply is. A structured companion endpoint, <code>/api/ai/plan</code>, calls <code>executeWorkspaceAI</code> in <code>src/lib/folio-ai/byok-service.ts</code> to return a validated JSON plan with an <code>intent</code> of <code>create_task</code>, <code>create_project</code>, <code>decompose_goal</code>, or <code>plan_schedule</code>.</p>
+              <p className="mt-4 leading-8">Folio does not count or limit AI usage. Every request runs on the person’s own provider key, so rate limits and billing are between that person and their provider. Folio only keeps a single request a sensible size: a prompt is capped at 4,000 characters, a request accepts at most about 3,072 input tokens (4,096 minus the 1,024 kept for the reply), and the provider is asked for no more than 1,024 output tokens. <code>GET /api/ai/usage</code> is kept only so desktop apps older than V1.5 keep working; it always answers “nothing used, no limit” and stores nothing.</p>
               <p className="mt-4 leading-8">Prompts, bounded workspace context, and generated text are sent to the user’s chosen provider for inference. Conversation messages and task progress are stored by Folio for the signed-in user. Follow the provider’s current data-use terms; do not promise that third-party processing is private or on-device. Keep credentials and unrelated sensitive data out of prompts. Hosted inference does not depend on WebGPU, local model downloads, or a device-memory threshold, so the same interface can be used from mobile browsers.</p>
               <p className="mt-4 leading-8">Streaming responses are partial until the server closes the stream. Preserve incomplete output, never execute a partial action plan, and only invoke workspace actions after the complete response passes the existing action-plan validation and user confirmation flow. When a prompt or its context will not fit the configured budget, ask the user to start a new chat or split the request into smaller prompts. Automatic scrolling must pause as soon as the user scrolls away from the newest message.</p>
             </section>

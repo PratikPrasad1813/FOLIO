@@ -2,14 +2,14 @@ import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { estimateTokenCount, FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { aiError, aiJson, parseSmallJson, requireAIUser } from "@/lib/folio-ai/http";
 import { requireBYOKConfig, streamBYOKChat, type BYOKConfig } from "@/lib/folio-ai/byok-service";
-import { claimProviderRequest, getAITaskById, updateAITaskProgress } from "@/lib/folio-ai/tasks-service";
-import { AIUsageError } from "@/lib/folio-ai/usage";
+import { claimProviderRequest, getAITaskById } from "@/lib/folio-ai/tasks-service";
+import { AIRequestError } from "@/lib/folio-ai/errors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const MAX_INPUT_TOKENS = FOLIO_AI_CONFIG.maxReservedTokensPerGeneration - FOLIO_AI_CONFIG.maxOutputTokens;
+const MAX_INPUT_TOKENS = FOLIO_AI_CONFIG.maxRequestTokens - FOLIO_AI_CONFIG.maxOutputTokens;
 
 interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -45,17 +45,17 @@ async function handlePOST(request: Request) {
     const user = await requireAIUser(request);
     const body = await parseSmallJson(request, 32_000);
     if (typeof body.taskId !== "string" || !TASK_ID.test(body.taskId)) {
-      throw new AIUsageError("An active Folio AI task is required.", 400, "task_required");
+      throw new AIRequestError("An active Folio AI task is required.", 400, "task_required");
     }
     if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 12) {
-      throw new AIUsageError("The conversation context is invalid.", 400, "invalid_messages");
+      throw new AIRequestError("The conversation context is invalid.", 400, "invalid_messages");
     }
 
     const messages: ChatMessage[] = [];
     let inputCharacters = 0;
     for (const candidate of body.messages) {
       if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-        throw new AIUsageError("The conversation context is invalid.", 400, "invalid_messages");
+        throw new AIRequestError("The conversation context is invalid.", 400, "invalid_messages");
       }
       const message = candidate as Record<string, unknown>;
       if (
@@ -64,17 +64,17 @@ async function handlePOST(request: Request) {
         message.content.length === 0 ||
         message.content.length > 12_288
       ) {
-        throw new AIUsageError("The conversation context is invalid.", 400, "invalid_messages");
+        throw new AIRequestError("The conversation context is invalid.", 400, "invalid_messages");
       }
       inputCharacters += message.content.length;
       messages.push({ role: message.role, content: message.content });
     }
     const inputTokens = estimateTokenCount(messages.map(message => message.content).join("\n"));
     if (inputTokens > MAX_INPUT_TOKENS || inputCharacters > MAX_INPUT_TOKENS * FOLIO_AI_CONFIG.approximateCharactersPerToken) {
-      throw new AIUsageError("This conversation is too long to fit within the Folio AI token allowance. Start a new chat or shorten the prompt.", 413, "context_too_large");
+      throw new AIRequestError("This conversation is too long to send in one request. Start a new chat or shorten the prompt.", 413, "context_too_large");
     }
     if (!messages.some(message => message.role === "user")) {
-      throw new AIUsageError("A user message is required to generate a response.", 400, "user_message_required");
+      throw new AIRequestError("A user message is required to generate a response.", 400, "user_message_required");
     }
 
     // BYOK: credentials come from the user, never from the server environment.
@@ -82,8 +82,8 @@ async function handlePOST(request: Request) {
     try {
       config = requireBYOKConfig(request);
     } catch (error) {
-      if (error instanceof AIUsageError) throw error;
-      throw new AIUsageError("Please provide an API key in AI Settings.", 400, "api_key_required");
+      if (error instanceof AIRequestError) throw error;
+      throw new AIRequestError("Please provide an API key in AI Settings.", 400, "api_key_required");
     }
 
     const task = await getAITaskById(user.id, body.taskId);
@@ -91,24 +91,15 @@ async function handlePOST(request: Request) {
     // generation request always arrives before any heartbeat could mark the
     // row "running". claimProviderRequest activates it atomically below.
     if (!task || (task.status !== "running" && task.status !== "queued")) {
-      throw new AIUsageError("This Folio AI task is no longer active. Start a new message and try again.", 409, "task_not_active");
+      throw new AIRequestError("This Folio AI task is no longer active. Start a new message and try again.", 409, "task_not_active");
     }
     if (!await claimProviderRequest(user.id, task.id)) {
-      throw new AIUsageError("This task has already started an AI request. Start a new message to retry.", 409, "request_already_started");
+      throw new AIRequestError("This task has already started an AI request. Start a new message to retry.", 409, "request_already_started");
     }
 
     const controller = new AbortController();
     const abortUpstream = () => controller.abort(request.signal.reason);
     request.signal.addEventListener("abort", abortUpstream, { once: true });
-
-    let observedPromptTokens: number | undefined;
-    let observedOutputTokens = 0;
-    let generatedText = "";
-    let usageRecorded = false;
-    const estimatedUsage = () => Math.min(
-      FOLIO_AI_CONFIG.maxReservedTokensPerGeneration,
-      Math.max(observedPromptTokens === undefined ? 0 : observedPromptTokens + observedOutputTokens, inputTokens + estimateTokenCount(generatedText)),
-    );
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -122,17 +113,13 @@ async function handlePOST(request: Request) {
             signal: controller.signal,
             maxOutputTokens: FOLIO_AI_CONFIG.maxOutputTokens,
             onToken: token => {
-              generatedText += token;
               send({ type: "token", text: token });
             },
+            // Token counts from the provider are only passed on so the chat can show how long a reply is.
             onUsage: usage => {
-              if (typeof usage.promptTokens === "number") observedPromptTokens = usage.promptTokens;
-              if (typeof usage.outputTokens === "number") observedOutputTokens = usage.outputTokens;
               send({ type: "usage", promptTokens: usage.promptTokens, outputTokens: usage.outputTokens });
             },
           });
-          await updateAITaskProgress(user.id, task.id, { usageTokens: estimatedUsage() });
-          usageRecorded = true;
           streamController.close();
         } catch (error) {
           controller.abort(error);
@@ -146,11 +133,6 @@ async function handlePOST(request: Request) {
           streamController.error(error instanceof Error ? error : new Error("Your AI provider stream ended unexpectedly."));
         } finally {
           request.signal.removeEventListener("abort", abortUpstream);
-          if (!usageRecorded) {
-            await updateAITaskProgress(user.id, task.id, { usageTokens: estimatedUsage() }).catch(error => {
-              console.error("Folio AI usage could not be recorded:", error);
-            });
-          }
         }
       },
       async cancel(reason) {

@@ -390,7 +390,7 @@ const SCREENS: ShowcaseScreen[] = [
     badge: "BRING YOUR OWN KEY",
     light: "folio-ai-light",
     dark: "folio-ai-dark",
-    description: "A thoughtful assistant running on your own Anthropic, OpenAI, OpenRouter, or Google AI Studio key, with reviewable workspace action plans and a clear daily usage limit. It follows your theme — paper by day, dusk by night.",
+    description: "A thoughtful assistant running on your own Anthropic, OpenAI, OpenRouter, or Google AI Studio key, with reviewable workspace action plans. It follows your theme — paper by day, dusk by night.",
   },
 ];
 
@@ -947,11 +947,11 @@ const FAQ = [
   ],
   [
     "Is Folio completely free to use?",
-    "Folio has no subscriptions or premium tiers in this version. Folio AI includes a 10,000-token daily allowance per user, and the usage panel shows only a percentage. Your AI provider's own rate limits and any billing enabled for your API key are separate.",
+    "Folio has no subscriptions or premium tiers in this version. Folio does not count or limit your Folio AI use. Your AI provider's own rate limits and any billing enabled for your API key apply.",
   ],
   [
     "How does Folio AI protect my privacy?",
-    "Folio AI sends your prompt and bounded workspace context to the AI provider you connect with your own API key (Anthropic, OpenAI, OpenRouter, or Google AI Studio). Conversation history and task progress are stored with your Folio account, and Folio enforces a 10,000-token daily allowance per user. Your key is stored in your browser and used only for your own requests. Proposed workspace actions remain visible for your review and confirmation.",
+    "Folio AI sends your prompt and bounded workspace context to the AI provider you connect with your own API key (Anthropic, OpenAI, OpenRouter, or Google AI Studio). Conversation history and task progress are stored with your Folio account. Folio does not count or limit your AI use; your provider's own limits and billing apply. Your key is stored in your browser and used only for your own requests. Proposed workspace actions remain visible for your review and confirmation.",
   ],
   [
     "How does Google Calendar integration work?",
@@ -1388,7 +1388,7 @@ export function LandingPage() {
                   </p>
                   <ul className="fl-ai-list">
                     <li>Bring your own key — connect a provider in AI Settings and go.</li>
-                    <li>A clear 10,000-token daily allowance, shown as a simple percentage.</li>
+                    <li>No Folio usage limits — your provider’s own limits and billing apply.</li>
                     <li>Safe action plans — proposed changes wait for your review.</li>
                     <li>Custom identity: name, presentation, and communication style.</li>
                   </ul>
@@ -1446,11 +1446,6 @@ export function LandingPage() {
                         Approve &amp; run
                       </span>
                     </div>
-                  </div>
-                  <div className="fl-usage">
-                    <span>68% of today&rsquo;s allowance used</span>
-                    <span className="fl-usage-track"><i /></span>
-                    <span>resets 12 AM IST</span>
                   </div>
                 </div>
               </div>
@@ -1611,7 +1606,7 @@ export function LandingPage() {
                     <span className="fl-tech-icon"><Cpu size={16} /></span>
                     <span>
                       <strong>BYOK AI engine</strong>
-                      <span>Your own Anthropic, OpenAI, OpenRouter, or Google AI Studio key with streaming responses and a 10,000-token daily Folio allowance</span>
+                      <span>Your own Anthropic, OpenAI, OpenRouter, or Google AI Studio key with streaming responses and no Folio usage limit</span>
                     </span>
                   </li>
                   <li>

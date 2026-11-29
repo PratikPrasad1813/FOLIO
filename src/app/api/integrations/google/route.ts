@@ -1,3 +1,4 @@
+import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { googleAccounts, googleCalendars, googleEvents } from "@/db/schema";
@@ -9,7 +10,7 @@ import { openToken } from "@/lib/crypto";
 export const dynamic = "force-dynamic";
 
 /** Connection status for the integration card. Never returns tokens. */
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const user = await requireUser();
   const config = googleConfig();
   if (!config.configured) {
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
  * mirror. Nothing is deleted in Google Calendar — revoking the grant only means
  * Folio can no longer see or change those events.
  */
-export async function DELETE() {
+async function handleDELETE() {
   const user = await requireUser();
   const account = await loadAccount(user.id);
   if (account) {
@@ -54,3 +55,8 @@ export async function DELETE() {
   }
   return Response.json({ disconnected: true });
 }
+
+/* Desktop app access: Bearer sign-in plus CORS (see src/lib/sync-auth.ts). */
+export const GET = withDesktopCors(handleGET);
+export const DELETE = withDesktopCors(handleDELETE);
+export function OPTIONS(request: Request): Response { return desktopCorsPreflight(request); }
