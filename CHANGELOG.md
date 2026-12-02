@@ -7,11 +7,17 @@ The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `packa
 
 ### Added
 - **Folio AI now turns a goal with listed topics into a practical workspace plan.** It reads the real project and task context, recognizes the subject and deadline, chooses a clear project name, creates prioritized topic tasks, and sets urgent preparation work for the test or exam date.
+- **Folio AI can now plan and edit complete projects.** App, website, product and software prompts can create a project, milestones, dated tasks, priorities and smaller subtasks. Plans can include research, requirements, design, implementation, testing, documentation and launch work.
+- **Milestone and subtask actions are available to Folio AI.** It can create, update and delete milestones and subtasks, link tasks to milestones, and keep all actions inside the normal Folio confirmation and workspace validation flow.
+- The AI workspace context now includes project details, task details, milestones and subtasks so it can avoid duplicates and reference the user's real work when planning changes.
 - A focused math-test intent test verifies that a prompt about a test, arithmetic progression, geometric progression, propositions, surface area and linear equations creates a named project and concrete dated tasks.
+- An app-building intent test verifies that a simple prompt creates a named project, milestones and dated, prioritized tasks.
 
 ### Changed
 - The AI system prompt now explicitly instructs Folio AI to inspect existing workspace context, avoid duplicate projects or tasks, identify difficult or high-impact work, use relative dates from the current date, and ask for clarification only when essential.
+- Large plans now use milestones and subtasks for structure; tasks receive deadlines and priorities based on urgency and impact.
 - The fallback action parser now derives a test-preparation project instead of using unrelated generic project steps, with topic-based titles and priorities rather than hard-coded industry milestones.
+- AI action execution now resolves the deployed public Folio API origin instead of relying on the request origin, so project and task creation also works reliably in the desktop app and production hosting environments.
 
 ### Security
 - Scanner-triggering fake provider and encryption-key values in unit tests were replaced with unmistakably synthetic test-only strings. Production validation and encryption behavior are unchanged.

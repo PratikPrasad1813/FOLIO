@@ -3,6 +3,7 @@ import { isAllowedDesktopOrigin } from "@/lib/sync-auth";
 import { ACTION_BY_ID, DEPENDENT_REF_REGEX, type AIActionDefinition } from "@/lib/folio-ai/actions";
 import type { AIActionResult } from "@/lib/folio-ai/types";
 import { formatDate, type Project, type Task } from "@/lib/types";
+import { appOrigin } from "@/lib/google";
 
 type User = { id: string };
 
@@ -21,7 +22,8 @@ async function internalApi(request: Request, path: string, method: "GET" | "POST
   const headers: Record<string, string> = { "Content-Type": "application/json", Origin: origin };
   if (cookie) headers.Cookie = cookie;
   if (authorization) headers.Authorization = authorization;
-  const response = await fetch(`${reqUrl.origin}${path}`, {
+  const targetOrigin = appOrigin(request);
+  const response = await fetch(`${targetOrigin}${path}`, {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -66,6 +68,8 @@ function summarizeWorkspace(projects: Project[], tasks: Task[], date: string) {
 interface WorkflowExecutionContext {
   lastCreatedProjectId?: string;
   lastCreatedProjectName?: string;
+  lastCreatedMilestoneId?: string;
+  lastCreatedMilestoneName?: string;
   lastCreatedTaskId?: string;
   lastCreatedIdeaId?: string;
   failedActionIds: Set<string>;
@@ -99,6 +103,21 @@ async function executeWorkspaceAction(
     case "delete_project": {
       const result = await workspaceMutation(request, "projects", "DELETE", params.projectId as string);
       return { actionId: action.id, ok: true, summary: `Deleted project “${result.item.name}”.`, result: { deleted: true } };
+    }
+    case "create_milestone": {
+      const result = await workspaceMutation(request, "milestones", "POST", undefined, params);
+      ctx.lastCreatedMilestoneId = result.item.id as string;
+      ctx.lastCreatedMilestoneName = result.item.title as string;
+      return { actionId: action.id, ok: true, summary: `Created milestone “${result.item.title}”.`, result: { id: result.item.id, title: result.item.title } };
+    }
+    case "update_milestone": {
+      const { milestoneId, ...data } = params;
+      const result = await workspaceMutation(request, "milestones", "PATCH", milestoneId as string, data);
+      return { actionId: action.id, ok: true, summary: `Updated milestone “${result.item.title}”.`, result: { id: result.item.id, title: result.item.title } };
+    }
+    case "delete_milestone": {
+      const result = await workspaceMutation(request, "milestones", "DELETE", params.milestoneId as string);
+      return { actionId: action.id, ok: true, summary: `Deleted milestone “${result.item.title}”.`, result: { deleted: true } };
     }
     case "create_task": {
       const { reminder, ...data } = params;
@@ -173,6 +192,19 @@ async function executeWorkspaceAction(
     case "delete_task": {
       const result = await workspaceMutation(request, "tasks", "DELETE", params.taskId as string);
       return { actionId: action.id, ok: true, summary: `Deleted task “${result.item.title}”.`, result: { deleted: true } };
+    }
+    case "create_subtask": {
+      const result = await workspaceMutation(request, "subtasks", "POST", undefined, params);
+      return { actionId: action.id, ok: true, summary: `Created subtask “${result.item.title}”.`, result: { id: result.item.id, title: result.item.title } };
+    }
+    case "update_subtask": {
+      const { subtaskId, ...data } = params;
+      const result = await workspaceMutation(request, "subtasks", "PATCH", subtaskId as string, data);
+      return { actionId: action.id, ok: true, summary: `Updated subtask “${result.item.title}”.`, result: { id: result.item.id, title: result.item.title } };
+    }
+    case "delete_subtask": {
+      const result = await workspaceMutation(request, "subtasks", "DELETE", params.subtaskId as string);
+      return { actionId: action.id, ok: true, summary: `Deleted subtask “${result.item.title}”.`, result: { deleted: true } };
     }
     case "delete_tasks": {
       const ids = params.taskIds as string[];
@@ -319,6 +351,13 @@ export async function executeAIActions(
     }
 
     const resolvedParams = { ...entry.params };
+
+    if (entry.id === "create_task" || entry.id === "create_tasks") {
+      const rawMid = resolvedParams.milestoneId ? String(resolvedParams.milestoneId) : "";
+      if (rawMid && DEPENDENT_REF_REGEX.test(rawMid) && ctx.lastCreatedMilestoneId) {
+        resolvedParams.milestoneId = ctx.lastCreatedMilestoneId;
+      }
+    }
 
     // Resolve dependent project references
     if (entry.id === "create_task" || entry.id === "create_tasks") {

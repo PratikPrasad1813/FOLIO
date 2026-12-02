@@ -8,9 +8,11 @@ import {
 import { dateKey, type Color, type Priority, type ProjectStatus, type TaskPriority } from "../types";
 
 export interface WorkspaceSummaryContext {
-  projects?: { id: string; name: string; status?: string; category?: string; priority?: string }[];
-  tasks?: { id: string; title: string; projectId?: string | null; status?: string; priority?: string; dueDate?: string | null }[];
+  projects?: { id: string; name: string; status?: string; category?: string; priority?: string; dueDate?: string | null; description?: string }[];
+  tasks?: { id: string; title: string; projectId?: string | null; status?: string; priority?: string; dueDate?: string | null; milestoneId?: string | null; description?: string }[];
   ideas?: { id: string; title: string; category?: string; status?: string }[];
+  milestones?: { id: string; title: string; projectId: string; dueDate?: string | null; completed?: boolean }[];
+  subtasks?: { id: string; title: string; taskId: string; completed?: boolean }[];
 }
 
 export interface IntentParseResult {
@@ -30,6 +32,20 @@ export function normalizeActionId(raw: string): string {
     new_project: "create_project",
     createproject: "create_project",
     create_projects: "create_project",
+    add_milestone: "create_milestone",
+    new_milestone: "create_milestone",
+    createmilestone: "create_milestone",
+    edit_milestone: "update_milestone",
+    updatemilestone: "update_milestone",
+    remove_milestone: "delete_milestone",
+    deletemilestone: "delete_milestone",
+    add_subtask: "create_subtask",
+    new_subtask: "create_subtask",
+    createsubtask: "create_subtask",
+    edit_subtask: "update_subtask",
+    updatesubtask: "update_subtask",
+    remove_subtask: "delete_subtask",
+    deletesubtask: "delete_subtask",
 
     add_task: "create_task",
     new_task: "create_task",
@@ -269,7 +285,8 @@ export function parseNaturalLanguageIntent(
   // e.g., "Create a project with five tasks."
   const isCreateProject =
     !isAddTasksToExisting &&
-    /\b(create|start|make|set up|add|new)\b.*\bproject\b/i.test(lower) &&
+    (/\b(create|start|make|set up|add|new)\b.*\bproject\b/i.test(lower) ||
+      /\b(making|building|creating|developing)\b.*\b(app|application|website|platform|product)\b/i.test(lower)) &&
     !/\b(convert|turn)\b/i.test(lower);
 
   if (isCreateProject) {
@@ -323,7 +340,18 @@ export function parseNaturalLanguageIntent(
     else if (/\blow priority\b|\bpriority\s*:\s*low\b/i.test(lower)) priority = "Low";
 
     // Extract due date
-    let dueDate: string | null = /\btomorrow\b|\btoday\b|\b(?:test|exam|quiz)\b/i.test(text) ? dateKey() : null;
+    const addDays = (days: number) => {
+      const date = new Date(`${dateKey()}T12:00:00`);
+      date.setDate(date.getDate() + days);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    };
+    let dueDate: string | null = /\btomorrow\b/i.test(text)
+      ? addDays(1)
+      : /\btoday\b/i.test(text)
+        ? dateKey()
+        : /\b(?:test|exam|quiz)\b/i.test(text)
+          ? addDays(1)
+          : null;
     const dateMatch = text.match(/\b(due\s*(?:date\s*)?(?:on\s*|by\s*|:\s*)?)(\d{4}-\d{2}-\d{2})\b/i);
     if (dateMatch) {
       dueDate = dateMatch[2];
@@ -331,6 +359,7 @@ export function parseNaturalLanguageIntent(
 
     // Extract tasks
     const tasks: { title: string; priority: TaskPriority; dueDate?: string | null; description?: string }[] = [];
+    const milestones: { title: string; dueDate: string | null; description: string }[] = [];
     const taskCountWordMatch = text.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+tasks\b/i);
     let taskCount = 0;
     if (taskCountWordMatch) {
@@ -355,6 +384,37 @@ export function parseNaturalLanguageIntent(
           dueDate,
         });
       }
+    } else if (/\b(app|application|website|software|platform|product|mobile app|web app)\b/i.test(text)) {
+      const appNameMatch =
+        text.match(/\b(?:app|application|website|platform|product)\s+(?:named|called)\s+["'“]?([A-Za-z0-9][A-Za-z0-9 &+-]*?)["'”]?(?=\s+(?:on|for|with|to|using|that|which)\b|[,.]|$)/i) ??
+        text.match(/\b(?:making|building|creating|developing)\s+(?:an?\s+)?(?:app|application|website|platform|product)\s+(?:named|called)\s+["'“]?([A-Za-z0-9][A-Za-z0-9 &+-]*?)["'”]?(?=\s+(?:on|for|with|to|using|that|which)\b|[,.]|$)/i);
+      if (appNameMatch) projectName = appNameMatch[1].trim();
+      if (!dueDate) dueDate = addDays(14);
+
+      const buildStages = [
+        { title: "Research scope and requirements", priority: "High" as TaskPriority, offset: 1, milestone: "Discovery" },
+        { title: "Define the product structure and user flow", priority: "High" as TaskPriority, offset: 3, milestone: "Planning" },
+        { title: "Create the interface and design system", priority: "High" as TaskPriority, offset: 5, milestone: "Design" },
+        { title: "Build the core application features", priority: "Urgent" as TaskPriority, offset: 9, milestone: "Development" },
+        { title: "Add data storage and integrations", priority: "High" as TaskPriority, offset: 11, milestone: "Development" },
+        { title: "Test workflows and fix defects", priority: "Urgent" as TaskPriority, offset: 13, milestone: "Quality" },
+        { title: "Review, document and prepare the release", priority: "Medium" as TaskPriority, offset: 14, milestone: "Launch" },
+      ];
+      buildStages.forEach((stage) => {
+        tasks.push({
+          title: stage.title,
+          description: `Break this work into focused steps, record decisions, and keep ${projectName} accurate and executable.`,
+          priority: stage.priority,
+          dueDate: addDays(Math.min(stage.offset, 14)),
+        });
+        if (!milestones.some((milestone) => milestone.title === stage.milestone)) {
+          milestones.push({
+            title: stage.milestone,
+            description: `${stage.milestone} checkpoint for ${projectName}.`,
+            dueDate: addDays(Math.min(stage.offset, 14)),
+          });
+        }
+      });
     } else {
       const topicSection = text.match(/(?:topics?|cover(?:ing)?|about|include(?:s|ing)?|on)\s*[:\-]?\s*(.+)$/i)?.[1] ?? "";
       const candidates = topicSection
@@ -396,6 +456,20 @@ export function parseNaturalLanguageIntent(
         },
       },
     ];
+
+    if (milestones.length > 0) {
+      milestones.forEach((milestone) => {
+        actions.push({
+          id: "create_milestone",
+          params: {
+            projectId: "$project.id",
+            title: milestone.title,
+            description: milestone.description,
+            dueDate: milestone.dueDate,
+          },
+        });
+      });
+    }
 
     if (tasks.length > 0) {
       actions.push({

@@ -167,6 +167,34 @@ export const FOLIO_AI_ACTIONS: readonly AIActionDefinition[] = [
     projectId: { type: "string", label: "Project ID", required: true },
   }, (input) => ({ projectId: uuid(isObject(input) ? input : {}, "projectId") })),
 
+  workspaceAction("create_milestone", "Create milestone", "Create a milestone in a project with an optional deadline.", "none", {
+    projectId: { type: "string", label: "Project ID", required: true },
+    title: { type: "string", label: "Milestone title", required: true },
+    description: { type: "text", label: "Description" },
+    dueDate: { type: "date", label: "Due date" },
+  }, (input) => {
+    const value = isObject(input) ? input : {};
+    return { projectId: uuid(value, "projectId"), title: str(value, "title", 120, true), description: str(value, "description", 2000), dueDate: day(value.dueDate, "dueDate") };
+  }),
+  workspaceAction("update_milestone", "Update milestone", "Edit or complete a project milestone.", "none", {
+    milestoneId: { type: "string", label: "Milestone ID", required: true },
+    title: { type: "string", label: "Milestone title" },
+    description: { type: "text", label: "Description" },
+    dueDate: { type: "date", label: "Due date" },
+    completed: { type: "boolean", label: "Completed" },
+  }, (input) => {
+    const value = isObject(input) ? input : {};
+    const result: Record<string, unknown> = { milestoneId: uuid(value, "milestoneId") };
+    if ("title" in value) result.title = str(value, "title", 120, true);
+    if ("description" in value) result.description = str(value, "description", 2000);
+    if ("dueDate" in value) result.dueDate = day(value.dueDate, "dueDate");
+    if ("completed" in value) result.completed = bool(value, "completed");
+    return result;
+  }),
+  workspaceAction("delete_milestone", "Delete milestone", "Delete a project milestone. Linked tasks remain in the project.", "destructive", {
+    milestoneId: { type: "string", label: "Milestone ID", required: true },
+  }, (input) => ({ milestoneId: uuid(isObject(input) ? input : {}, "milestoneId") })),
+
   workspaceAction("create_task", "Create task", "Create a task, optionally in a project with a due date, priority, labels, and reminder.", "none", {
     title: { type: "string", label: "Task title", required: true },
     description: { type: "text", label: "Description" },
@@ -255,6 +283,27 @@ export const FOLIO_AI_ACTIONS: readonly AIActionDefinition[] = [
   workspaceAction("delete_task", "Delete task", "Permanently delete a task.", "destructive", {
     taskId: { type: "string", label: "Task ID", required: true },
   }, (input) => ({ taskId: uuid(isObject(input) ? input : {}, "taskId") })),
+  workspaceAction("create_subtask", "Create subtask", "Break a task into a smaller actionable subtask.", "none", {
+    taskId: { type: "string", label: "Task ID", required: true },
+    title: { type: "string", label: "Subtask title", required: true },
+  }, (input) => {
+    const value = isObject(input) ? input : {};
+    return { taskId: uuid(value, "taskId"), title: str(value, "title", 200, true) };
+  }),
+  workspaceAction("update_subtask", "Update subtask", "Rename or complete a subtask.", "none", {
+    subtaskId: { type: "string", label: "Subtask ID", required: true },
+    title: { type: "string", label: "Subtask title" },
+    completed: { type: "boolean", label: "Completed" },
+  }, (input) => {
+    const value = isObject(input) ? input : {};
+    const result: Record<string, unknown> = { subtaskId: uuid(value, "subtaskId") };
+    if ("title" in value) result.title = str(value, "title", 200, true);
+    if ("completed" in value) result.completed = bool(value, "completed");
+    return result;
+  }),
+  workspaceAction("delete_subtask", "Delete subtask", "Remove a subtask.", "destructive", {
+    subtaskId: { type: "string", label: "Subtask ID", required: true },
+  }, (input) => ({ subtaskId: uuid(isObject(input) ? input : {}, "subtaskId") })),
   workspaceAction("delete_tasks", "Delete multiple tasks", "Permanently delete several tasks.", "destructive", {
     taskIds: { type: "string", label: "Task IDs" },
   }, (input) => {

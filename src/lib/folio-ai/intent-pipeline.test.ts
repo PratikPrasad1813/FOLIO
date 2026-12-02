@@ -42,3 +42,16 @@ test("the request parser turns a 'make a project' message into an action", () =>
 test("the request parser leaves ordinary questions alone", () => {
   assert.equal(parseNaturalLanguageIntent("What is an arithmetic progression?"), null);
 });
+
+test("the request parser breaks an app-building prompt into project, milestone and task actions", () => {
+  const result = parseNaturalLanguageIntent("I am making an app named Folio. It should manage projects, tasks and ideas.");
+  assert.ok(result);
+  assert.equal(result?.actions[0].id, "create_project");
+  assert.equal(result?.actions[0].params.name, "Folio");
+  assert.ok(result?.actions.some((action) => action.id === "create_milestone"));
+  assert.ok(result?.actions.some((action) => action.id === "create_tasks"));
+  const tasks = result?.actions.find((action) => action.id === "create_tasks")?.params.tasks as { title: string; dueDate: string | null; priority: string }[];
+  assert.ok(tasks.some((task) => task.title.includes("Research")));
+  assert.ok(tasks.every((task) => typeof task.priority === "string"));
+  assert.ok(tasks.every((task) => Boolean(task.dueDate)));
+});

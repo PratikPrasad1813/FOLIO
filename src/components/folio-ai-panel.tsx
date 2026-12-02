@@ -81,9 +81,12 @@ Rules:
 - Before creating a project, read the actual workspace context and avoid duplicate projects or tasks already represented there.
 - For goals with a deadline, brainstorm the concrete work, identify the difficult or high-impact topics, and organize them into an actionable project.
 - Infer a clear project name and use the current date for relative phrases. Set urgent preparation tasks for "today" when the deadline is today or the next day.
+- Break large projects into milestones and smaller tasks. Use create_milestone for major checkpoints, create_tasks for actionable work, and create_subtask for work that is too detailed for a task title.
+- Give every planned task a start date when useful, a deadline before the project deadline, and an Urgent/High/Medium/Low priority based on impact and schedule.
+- When the prompt describes an app or another build, include research, planning, design, implementation, testing, review, documentation and launch work only when relevant.
 - Use workspace context instead of assuming the user's subject, deadline, or priorities. Ask one focused clarification only when a key detail is genuinely unavailable.
 - If the request is too large to answer reliably in one response, say so plainly and ask the user to split it into smaller prompts.
-- Only use action ids you know: create_project, update_project, archive_project, restore_project, delete_project, create_task, create_tasks, update_task, complete_task, reopen_task, delete_task, delete_tasks, create_idea, update_idea, delete_idea, convert_idea, search_workspace, workspace_summary, task_report, project_report, list_calendar_events, create_calendar_event, update_calendar_event, delete_calendar_event, list_reminders, create_reminder, cancel_reminder, delete_reminder.
+- Only use action ids you know: create_project, update_project, archive_project, restore_project, delete_project, create_milestone, update_milestone, delete_milestone, create_task, create_tasks, update_task, complete_task, reopen_task, delete_task, delete_tasks, create_subtask, update_subtask, delete_subtask, create_idea, update_idea, delete_idea, convert_idea, search_workspace, workspace_summary, task_report, project_report, list_calendar_events, create_calendar_event, update_calendar_event, delete_calendar_event, list_reminders, create_reminder, cancel_reminder, delete_reminder.
 - Include dates as YYYY-MM-DD. For calendar events use ISO datetimes.
 - For destructive or bulk operations, still emit the plan; Folio AI will show a confirmation preview before anything is executed.
 - For create_project and update_project, use "name" for the project name (not "title").
@@ -796,6 +799,19 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
           category: i.category,
           status: i.status,
         })),
+        milestones: (data.milestones ?? []).slice(0, 20).map((m: { id: string; title: string; projectId: string; dueDate?: string | null; completed?: boolean }) => ({
+          id: m.id,
+          title: m.title,
+          projectId: m.projectId,
+          dueDate: m.dueDate,
+          completed: m.completed,
+        })),
+        subtasks: (data.subtasks ?? []).slice(0, 40).map((s: { id: string; title: string; taskId: string; completed?: boolean }) => ({
+          id: s.id,
+          title: s.title,
+          taskId: s.taskId,
+          completed: s.completed,
+        })),
       });
     } catch {
       // workspace context is best-effort
@@ -942,6 +958,12 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     }
     if (workspaceSummary?.ideas?.length) {
       workspaceBlockParts.push("Ideas:\n" + workspaceSummary.ideas.slice(0, 6).map((i: NonNullable<WorkspaceSummaryContext["ideas"]>[number]) => `- “${i.title}” (id: "${i.id}")`).join("\n"));
+    }
+    if (workspaceSummary?.milestones?.length) {
+      workspaceBlockParts.push("Milestones:\n" + workspaceSummary.milestones.slice(0, 12).map((m: NonNullable<WorkspaceSummaryContext["milestones"]>[number]) => `- “${m.title}” (id: "${m.id}", projectId: "${m.projectId}"${m.dueDate ? `, due: "${m.dueDate}"` : ""}${m.completed ? ", completed" : ""})`).join("\n"));
+    }
+    if (workspaceSummary?.subtasks?.length) {
+      workspaceBlockParts.push("Subtasks:\n" + workspaceSummary.subtasks.slice(0, 20).map((s: NonNullable<WorkspaceSummaryContext["subtasks"]>[number]) => `- “${s.title}” (id: "${s.id}", taskId: "${s.taskId}"${s.completed ? ", completed" : ""})`).join("\n"));
     }
     const workspaceText = workspaceBlockParts.join("\n\n");
     const baseSystem = SYSTEM_PROMPT(prefs ?? { assistantName: "Folio AI", presentation: "neutral", style: "friendly", modelPreference: "automatic", selectedModelId: null }) + `\nCurrent date: ${dateKey()}. Account timezone: ${regionalTimezone() || "UTC"}. Interpret relative dates in this timezone. Ask for clarification when the intended date is ambiguous.`;
