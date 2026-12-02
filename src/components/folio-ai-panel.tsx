@@ -78,6 +78,10 @@ ${AI_ACTION_PLAN_CLOSE}
 
 Rules:
 - Write concise, natural answers. Use Markdown only when it improves readability; prefer short lists over heading-heavy replies and never print Markdown markers literally.
+- Before creating a project, read the actual workspace context and avoid duplicate projects or tasks already represented there.
+- For goals with a deadline, brainstorm the concrete work, identify the difficult or high-impact topics, and organize them into an actionable project.
+- Infer a clear project name and use the current date for relative phrases. Set urgent preparation tasks for "today" when the deadline is today or the next day.
+- Use workspace context instead of assuming the user's subject, deadline, or priorities. Ask one focused clarification only when a key detail is genuinely unavailable.
 - If the request is too large to answer reliably in one response, say so plainly and ask the user to split it into smaller prompts.
 - Only use action ids you know: create_project, update_project, archive_project, restore_project, delete_project, create_task, create_tasks, update_task, complete_task, reopen_task, delete_task, delete_tasks, create_idea, update_idea, delete_idea, convert_idea, search_workspace, workspace_summary, task_report, project_report, list_calendar_events, create_calendar_event, update_calendar_event, delete_calendar_event, list_reminders, create_reminder, cancel_reminder, delete_reminder.
 - Include dates as YYYY-MM-DD. For calendar events use ISO datetimes.

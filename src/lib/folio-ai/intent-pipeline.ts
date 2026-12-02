@@ -5,7 +5,7 @@ import {
   AI_ACTION_PLAN_OPEN,
   validateActionPlan,
 } from "./actions";
-import type { Color, Priority, ProjectStatus, TaskPriority } from "../types";
+import { dateKey, type Color, type Priority, type ProjectStatus, type TaskPriority } from "../types";
 
 export interface WorkspaceSummaryContext {
   projects?: { id: string; name: string; status?: string; category?: string; priority?: string }[];
@@ -291,7 +291,18 @@ export function parseNaturalLanguageIntent(
     }
 
     if (!projectName || /\b(with|five|three|tasks)\b/i.test(projectName)) {
-      projectName = "New Project";
+      const subjectMatch = text.match(/\b(mathematics|maths|math|science|physics|chemistry|biology|history|geography|literature|english|computer science|coding|programming)\b/i);
+      const subject = subjectMatch?.[1]?.trim();
+      const deadlineKind = /\b(test|exam|quiz|assessment|deadline|due)\b/i.test(text);
+      if (deadlineKind) {
+        projectName = subject
+          ? `${subject.replace(/\b\w/g, (letter) => letter.toUpperCase())} ${/\bexam\b/i.test(text) ? "Exam" : "Test"} Prep`
+          : "Test Prep";
+      } else {
+        projectName = subject
+          ? `${subject.replace(/\b\w/g, (letter) => letter.toUpperCase())} Project`
+          : "New Project";
+      }
     }
 
     // Extract description
@@ -312,7 +323,7 @@ export function parseNaturalLanguageIntent(
     else if (/\blow priority\b|\bpriority\s*:\s*low\b/i.test(lower)) priority = "Low";
 
     // Extract due date
-    let dueDate: string | null = null;
+    let dueDate: string | null = /\btomorrow\b|\btoday\b|\b(?:test|exam|quiz)\b/i.test(text) ? dateKey() : null;
     const dateMatch = text.match(/\b(due\s*(?:date\s*)?(?:on\s*|by\s*|:\s*)?)(\d{4}-\d{2}-\d{2})\b/i);
     if (dateMatch) {
       dueDate = dateMatch[2];
@@ -341,25 +352,36 @@ export function parseNaturalLanguageIntent(
         tasks.push({
           title: enumTasks[i],
           priority: prioritiesList[i % prioritiesList.length],
+          dueDate,
         });
       }
-    } else if (taskCount > 0) {
-      const defaultTaskTitles = [
-        `Discovery & scope definition for ${projectName}`,
-        `Architecture & wireframe design`,
-        `Core implementation & setup`,
-        `Quality testing & review`,
-        `Launch & rollout deployment`,
-        `Documentation & handoff`,
-        `User feedback review`,
-      ];
-      const prioritiesList: TaskPriority[] = ["High", "High", "Medium", "Medium", "Low"];
-      for (let i = 0; i < Math.min(taskCount, 10); i++) {
-        tasks.push({
-          title: defaultTaskTitles[i] ?? `Milestone step ${i + 1}`,
-          priority: prioritiesList[i % prioritiesList.length],
-          dueDate: dueDate ?? undefined,
+    } else {
+      const topicSection = text.match(/(?:topics?|cover(?:ing)?|about|include(?:s|ing)?|on)\s*[:\-]?\s*(.+)$/i)?.[1] ?? "";
+      const candidates = topicSection
+        .replace(/\b(?:and|also|plus)\b/g, ",")
+        .split(/[,;\n]+/)
+        .map((topic) => topic.replace(/^\s*(?:is|are|:|-)\s*/, "").replace(/[.!?]+$/, "").trim())
+        .filter((topic) => topic.length > 1)
+        .filter((topic) => !/^(tomorrow|today|make|create|add|tasks?|project)\b/i.test(topic))
+        .slice(0, 10);
+
+      if (candidates.length) {
+        candidates.forEach((topic, index) => {
+          tasks.push({
+            title: `Master ${topic}`,
+            description: `Identify the key formulas, methods, worked examples, and weak points for ${topic}.`,
+            priority: index < 2 ? "Urgent" : index < 5 ? "High" : "Medium",
+            dueDate,
+          });
         });
+      } else if (taskCount > 0) {
+        for (let i = 0; i < Math.min(taskCount, 10); i++) {
+          tasks.push({
+            title: i === 0 ? `Review the hardest ${projectName} topics` : i === 1 ? "Practice exam-style questions" : i === 2 ? "Correct mistakes and review weak areas" : `Prepare review step ${i + 1}`,
+            priority: i < 2 ? "Urgent" : i < 5 ? "High" : "Medium",
+            dueDate,
+          });
+        }
       }
     }
 

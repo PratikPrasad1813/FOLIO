@@ -29,9 +29,14 @@ test("a normal answer has no plan, and odd input never throws", () => {
 });
 
 test("the request parser turns a 'make a project' message into an action", () => {
-  const result = parseNaturalLanguageIntent("Tomorrow is my maths test. make a project and add tasks to it");
+  const result = parseNaturalLanguageIntent("Tomorrow is my maths test. The topics are arithmetic progression, geometric progression, propositions, surface area, and linear equations. Make a project and add tasks to it");
   assert.ok(result && result.actions.length >= 1);
   assert.equal(result?.actions[0].id, "create_project");
+  assert.equal(result?.actions[0].params.name, "Maths Test Prep");
+  assert.ok(result.actions[0].params.dueDate);
+  const taskAction = result.actions.find((action) => action.id === "create_tasks");
+  assert.ok(taskAction);
+  assert.ok((taskAction?.params.tasks as { title: string }[]).some((task) => task.title.includes("arithmetic progression")));
 });
 
 test("the request parser leaves ordinary questions alone", () => {

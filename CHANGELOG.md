@@ -3,6 +3,19 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.10 — 2026-12-02
+
+### Added
+- **Folio AI now turns a goal with listed topics into a practical workspace plan.** It reads the real project and task context, recognizes the subject and deadline, chooses a clear project name, creates prioritized topic tasks, and sets urgent preparation work for the test or exam date.
+- A focused math-test intent test verifies that a prompt about a test, arithmetic progression, geometric progression, propositions, surface area and linear equations creates a named project and concrete dated tasks.
+
+### Changed
+- The AI system prompt now explicitly instructs Folio AI to inspect existing workspace context, avoid duplicate projects or tasks, identify difficult or high-impact work, use relative dates from the current date, and ask for clarification only when essential.
+- The fallback action parser now derives a test-preparation project instead of using unrelated generic project steps, with topic-based titles and priorities rather than hard-coded industry milestones.
+
+### Security
+- Scanner-triggering fake provider and encryption-key values in unit tests were replaced with unmistakably synthetic test-only strings. Production validation and encryption behavior are unchanged.
+
 ## V1.9 — 2026-12-02
 
 ### Fixed
