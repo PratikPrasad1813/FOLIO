@@ -1,7 +1,7 @@
 "use client";
 
 import type { AIProvider } from "@/lib/folio-ai/provider";
-import { BYOKProvider, MissingKeyError, readStoredBYOKSettings } from "@/lib/folio-ai/byok-provider";
+import { BYOKProvider, MissingKeyError, fetchAIKeyStatus } from "@/lib/folio-ai/byok-provider";
 
 declare global {
   interface Window {
@@ -12,21 +12,39 @@ declare global {
 let provider: AIProvider | null = null;
 let providerReady = false;
 
-export function getAIProvider(): AIProvider {
+function testProvider(): AIProvider | null {
   if (typeof window !== "undefined" && process.env.NODE_ENV !== "production" && window.__FOLIO_AI_TEST_PROVIDER__) {
     return window.__FOLIO_AI_TEST_PROVIDER__;
   }
-  if (!provider) {
-    if (!readStoredBYOKSettings()) throw new MissingKeyError();
-    provider = new BYOKProvider();
-  }
+  return null;
+}
+
+/**
+ * Looks up the saved AI key (moving one out of this browser's old storage first, if
+ * there is one) and builds the provider the chat talks through. Throws
+ * MissingKeyError when no key is saved yet.
+ */
+export async function connectAIProvider(): Promise<AIProvider> {
+  const override = testProvider();
+  if (override) return override;
+  const status = await fetchAIKeyStatus();
+  if (!status.vaultReady) throw new Error(status.vaultMessage || "Folio’s server cannot store AI keys right now.");
+  if (!status.active) throw new MissingKeyError();
+  provider = new BYOKProvider({ provider: status.active.provider, model: status.active.model });
+  return provider;
+}
+
+/** The provider from the last successful connection. Throws MissingKeyError if there is none yet. */
+export function getAIProvider(): AIProvider {
+  const override = testProvider();
+  if (override) return override;
+  if (!provider) throw new MissingKeyError();
   return provider;
 }
 
 export function getAIProviderState(): { provider: AIProvider | null; ready: boolean } {
-  if (typeof window !== "undefined" && process.env.NODE_ENV !== "production" && window.__FOLIO_AI_TEST_PROVIDER__) {
-    return { provider: window.__FOLIO_AI_TEST_PROVIDER__, ready: providerReady };
-  }
+  const override = testProvider();
+  if (override) return { provider: override, ready: providerReady };
   return { provider, ready: providerReady };
 }
 

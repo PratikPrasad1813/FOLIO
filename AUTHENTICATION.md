@@ -24,7 +24,7 @@ Set these in the Render service's environment configuration (and `.env.local` lo
 
 * `DATABASE_URL`: existing Neon PostgreSQL connection string. Keep the same database to preserve data.
 * `APP_URL`: `https://folio-management-studio.onrender.com`. Set `NEXT_PUBLIC_APP_URL` to the same public origin. Do not use a request-supplied host as a production canonical URL.
-* `FOLIO_ENCRYPTION_KEY`: a stable random secret of at least 32 characters (`openssl rand -base64 32`). It protects OAuth flow verifiers and existing Calendar tokens; do not rotate casually or old Calendar tokens become unreadable.
+* `FOLIO_ENCRYPTION_KEY`: a stable random secret of at least 32 characters (`openssl rand -base64 32`). It protects OAuth flow verifiers, existing Calendar tokens, and the AI keys people save in AI Settings; do not rotate casually or old Calendar tokens become unreadable. To rotate, put the old value in `FOLIO_ENCRYPTION_KEY_PREVIOUS` (AI keys keep working and are re-sealed; Calendar tokens are not covered by this and need a reconnect).
 * `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: optional Google web OAuth credentials. Register `https://folio-management-studio.onrender.com/api/auth/oauth/google/callback`. Google Calendar has the separate callback `https://folio-management-studio.onrender.com/api/integrations/google/callback` and separate scopes.
 * `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: optional GitHub OAuth app credentials. Register `https://folio-management-studio.onrender.com/api/auth/oauth/github/callback`.
 * `SMTP_URL`, `SMTP_FROM`: authenticated SMTP URL and sender for recovery. SMTP must support TLS/STARTTLS. Without these, recovery reports that it is unconfigured; existing compatible passwords still work.

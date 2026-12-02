@@ -519,6 +519,26 @@ export const folioAiTasks = pgTable("folio_ai_tasks", {
   check("folio_ai_tasks_status_chk", sql`${t.status} in ('queued', 'running', 'waiting', 'completed', 'failed', 'cancelled')`),
 ]);
 
+// A person's own AI provider keys (bring-your-own-key), sealed with AES-256-GCM.
+// `secret_enc` is the only copy of the key; it is bound to the owning user and provider,
+// so a row copied to another account or provider cannot be opened. `last4` is the only
+// part ever shown again. At most one key per user is "active" (the one Folio AI uses).
+export const folioAiKeys = pgTable("folio_ai_keys", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  secretEnc: text("secret_enc").notNull(),
+  last4: text("last4").notNull(),
+  model: text("model").notNull().default(""),
+  active: boolean("active").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("folio_ai_keys_user_provider_idx").on(t.userId, t.provider),
+  uniqueIndex("folio_ai_keys_one_active_idx").on(t.userId).where(sql`${t.active}`),
+  check("folio_ai_keys_provider_chk", sql`${t.provider} in ('anthropic', 'openai', 'openrouter', 'google')`),
+]);
+
 // Stable provider identities, separate from Calendar OAuth credentials.
 export const authIdentities = pgTable("folio_auth_identities", {
   id: uuid("id").defaultRandom().primaryKey(),

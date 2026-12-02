@@ -1,131 +1,205 @@
 "use client";
 
 /**
- * Browser-side BYOK provider. Reads the user's own AI credentials from
- * localStorage and passes them to the Folio server route via request headers;
- * the server forwards inference to the chosen provider and streams tokens back
- * in a provider-neutral SSE format.
+ * Browser side of Folio AI's bring-your-own-key setup.
+ *
+ * The person's API key is saved on Folio's server, sealed with AES-256-GCM (see
+ * @/lib/secret-vault), and is never kept in this browser or sent back to it: this
+ * file only ever sees the last four characters. Requests to /api/ai/generate carry
+ * no key at all; the server opens the saved one just long enough to call the provider.
+ *
+ * Folio before V1.8 kept the key in this browser's localStorage. `migrateLegacyBrowserKeys`
+ * moves any such key into the encrypted store the first time AI Settings or the chat
+ * opens, then wipes it from the browser.
  */
 import type { AIProvider, ChatMessage } from "@/lib/folio-ai/provider";
 import type { AIProgress } from "@/lib/folio-ai/types";
-import type { BYOKProviderId } from "@/lib/folio-ai/byok-service";
+import {
+  BYOK_PROVIDERS,
+  BYOK_PROVIDER_IDS,
+  isBYOKProviderId,
+  type BYOKProviderId,
+  type BYOKProviderMeta,
+} from "@/lib/folio-ai/provider-catalog";
 
-export const BYOK_STORAGE = {
+export { isBYOKProviderId };
+
+/** What the settings screen lists: the shared catalog, with the short names for the provider buttons. */
+export const BYOK_PROVIDER_OPTIONS: (BYOKProviderMeta & { label: string })[] = BYOK_PROVIDER_IDS.map(id => ({
+  ...BYOK_PROVIDERS[id],
+  label: BYOK_PROVIDERS[id].shortLabel,
+}));
+
+/* ------------------------------------------------------------------ */
+/* Talking to Folio's key endpoints                                     */
+/* ------------------------------------------------------------------ */
+
+export interface SavedAIKey {
+  provider: BYOKProviderId;
+  last4: string;
+  model: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface AIKeyStatus {
+  vaultReady: boolean;
+  vaultMessage: string | null;
+  active: { provider: BYOKProviderId; model: string; last4: string } | null;
+  keys: SavedAIKey[];
+}
+
+export type AIConnectionTest =
+  | { ok: true; latencyMs: number; model: string; reply: string }
+  | { ok: false; code: string; message: string };
+
+export interface ModelChoice { id: string; label: string }
+
+export class AIKeyRequestError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string) {
+    super(message);
+    this.name = "AIKeyRequestError";
+  }
+}
+
+async function keyRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      cache: "no-store",
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+    });
+  } catch {
+    throw new AIKeyRequestError("Folio could not be reached. Check your internet connection and try again.", 0, "offline");
+  }
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const message = typeof body.error === "string" && body.error ? body.error : "Folio could not complete that. Please try again.";
+    throw new AIKeyRequestError(message, response.status, typeof body.code === "string" ? body.code : "error");
+  }
+  return body as T;
+}
+
+let cachedStatus: AIKeyStatus | null = null;
+let migration: Promise<void> | null = null;
+
+/** The saved-key list as of the last time it was fetched or changed (null before the first fetch). */
+export function currentAIKeyStatus(): AIKeyStatus | null {
+  return cachedStatus;
+}
+
+export async function fetchAIKeyStatus(): Promise<AIKeyStatus> {
+  await (migration ??= migrateLegacyBrowserKeys().catch(() => {}).finally(() => { migration = null; }));
+  cachedStatus = await keyRequest<AIKeyStatus>("/api/ai/keys");
+  return cachedStatus;
+}
+
+export async function saveAIKey(input: { provider: BYOKProviderId; apiKey?: string; model?: string; makeActive?: boolean }): Promise<AIKeyStatus> {
+  cachedStatus = await keyRequest<AIKeyStatus>("/api/ai/keys", { method: "PUT", body: JSON.stringify(input) });
+  return cachedStatus;
+}
+
+export async function removeAIKey(provider: BYOKProviderId): Promise<AIKeyStatus> {
+  cachedStatus = await keyRequest<AIKeyStatus>(`/api/ai/keys?provider=${encodeURIComponent(provider)}`, { method: "DELETE" });
+  return cachedStatus;
+}
+
+/** Tests the pasted key, or the saved key when `apiKey` is left out. */
+export function testAIKey(input: { provider: BYOKProviderId; model?: string; apiKey?: string }): Promise<AIConnectionTest> {
+  return keyRequest<AIConnectionTest>("/api/ai/keys/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+/** The models the provider offers for the pasted key, or for the saved key when `apiKey` is left out. */
+export async function listAIModels(input: { provider: BYOKProviderId; apiKey?: string }): Promise<ModelChoice[]> {
+  const body = await keyRequest<{ models: ModelChoice[] }>("/api/ai/keys/models", { method: "POST", body: JSON.stringify(input) });
+  return Array.isArray(body.models) ? body.models : [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Moving keys out of this browser (Folio before V1.8 kept them here)   */
+/* ------------------------------------------------------------------ */
+
+const LEGACY_STORAGE = {
   provider: "folio_ai_provider",
   keyPrefix: "folio_ai_key_",
   modelPrefix: "folio_ai_model_",
 } as const;
 
-export const BYOK_PROVIDER_OPTIONS: {
-  id: BYOKProviderId;
-  label: string;
-  defaultModel: string;
-  models: { id: string; label: string }[];
-  keyUrl: string;
-  keyLabel: string;
-  keyHint: string;
-}[] = [
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    defaultModel: "claude-3-5-sonnet-20241022",
-    models: [
-      { id: "claude-3-5-sonnet-20241022", label: "Claude 3.5 Sonnet" },
-      { id: "claude-3-5-haiku-20241022", label: "Claude 3.5 Haiku" },
-    ],
-    keyUrl: "https://console.anthropic.com/settings/keys",
-    keyLabel: "console.anthropic.com",
-    keyHint: "Starts with sk-ant-…",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    defaultModel: "gpt-4o-mini",
-    models: [
-      { id: "gpt-4o-mini", label: "GPT-4o mini" },
-      { id: "gpt-4o", label: "GPT-4o" },
-    ],
-    keyUrl: "https://platform.openai.com/api-keys",
-    keyLabel: "platform.openai.com",
-    keyHint: "Starts with sk-…",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    defaultModel: "openai/gpt-4o-mini",
-    models: [
-      { id: "openai/gpt-4o-mini", label: "OpenAI GPT-4o mini" },
-      { id: "openai/gpt-4o", label: "OpenAI GPT-4o" },
-      { id: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet" },
-      { id: "anthropic/claude-3.5-haiku", label: "Claude 3.5 Haiku" },
-    ],
-    keyUrl: "https://openrouter.ai/keys",
-    keyLabel: "openrouter.ai/keys",
-    keyHint: "Starts with sk-or-…",
-  },
-  {
-    id: "google",
-    label: "Google AI Studio",
-    defaultModel: "gemini-3.5-flash-lite",
-    models: [
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite" },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
-      { id: "gemini-4-argon", label: "Gemini 4 Argon" },
-      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)" },
-    ],
-    keyUrl: "https://aistudio.google.com/apikey",
-    keyLabel: "aistudio.google.com",
-    keyHint: "Starts with AIza…",
-  },
-];
-
-export interface StoredBYOKSettings {
-  provider: BYOKProviderId;
-  apiKey: string;
-  model: string;
-}
-
-export function isBYOKProviderId(value: unknown): value is BYOKProviderId {
-  return typeof value === "string" && BYOK_PROVIDER_OPTIONS.some(option => option.id === value);
-}
-
-export function readStoredBYOKSettings(): StoredBYOKSettings | null {
-  if (typeof window === "undefined") return null;
-  const provider = window.localStorage.getItem(BYOK_STORAGE.provider);
-  if (!isBYOKProviderId(provider)) return null;
-  const apiKey = (window.localStorage.getItem(BYOK_STORAGE.keyPrefix + provider) ?? "").trim();
-  if (!apiKey) return null;
-  const option = BYOK_PROVIDER_OPTIONS.find(item => item.id === provider);
-  const model = (window.localStorage.getItem(BYOK_STORAGE.modelPrefix + provider) ?? "").trim() || option?.defaultModel || "";
-  return { provider, apiKey, model };
-}
-
-export function saveStoredBYOKSettings(settings: StoredBYOKSettings): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(BYOK_STORAGE.provider, settings.provider);
-  window.localStorage.setItem(BYOK_STORAGE.keyPrefix + settings.provider, settings.apiKey.trim());
-  window.localStorage.setItem(BYOK_STORAGE.modelPrefix + settings.provider, settings.model.trim());
-}
-
-export function clearStoredBYOKSettings(provider?: BYOKProviderId): void {
-  if (typeof window === "undefined") return;
-  const target = provider ?? window.localStorage.getItem(BYOK_STORAGE.provider);
-  if (!target) return;
-  window.localStorage.removeItem(BYOK_STORAGE.keyPrefix + target);
-  window.localStorage.removeItem(BYOK_STORAGE.modelPrefix + target);
-  if (!provider || provider === window.localStorage.getItem(BYOK_STORAGE.provider)) {
-    window.localStorage.removeItem(BYOK_STORAGE.provider);
+function legacyStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
   }
 }
 
-function byokHeaders(settings: StoredBYOKSettings): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "x-user-ai-provider": settings.provider,
-    "x-user-ai-key": settings.apiKey,
-    "x-user-ai-model": settings.model,
-  };
+function forgetLegacy(storage: Storage, provider: BYOKProviderId) {
+  try {
+    storage.removeItem(LEGACY_STORAGE.keyPrefix + provider);
+    storage.removeItem(LEGACY_STORAGE.modelPrefix + provider);
+  } catch { /* storage unavailable: nothing to wipe */ }
 }
+
+/**
+ * Uploads any key this browser still holds to the encrypted store and wipes it from
+ * the browser. A key the server cannot take right now (offline, not signed in, no
+ * encryption key on the server) stays where it is and is tried again next time.
+ * A key the server rejects as invalid is dropped: it could never have worked.
+ */
+export async function migrateLegacyBrowserKeys(): Promise<void> {
+  const storage = legacyStorage();
+  if (!storage) return;
+  const found: { provider: BYOKProviderId; key: string; model: string }[] = [];
+  let activeProvider: string | null = null;
+  try {
+    activeProvider = storage.getItem(LEGACY_STORAGE.provider);
+    for (const provider of BYOK_PROVIDER_IDS) {
+      const key = (storage.getItem(LEGACY_STORAGE.keyPrefix + provider) ?? "").trim();
+      if (key) found.push({ provider, key, model: (storage.getItem(LEGACY_STORAGE.modelPrefix + provider) ?? "").trim() });
+    }
+  } catch {
+    return;
+  }
+  if (!found.length) {
+    try { storage.removeItem(LEGACY_STORAGE.provider); } catch { /* ignore */ }
+    return;
+  }
+
+  let status: AIKeyStatus;
+  try {
+    status = await keyRequest<AIKeyStatus>("/api/ai/keys");
+  } catch {
+    return;
+  }
+  if (!status.vaultReady) return;
+
+  // The key that was in use goes last, so it ends up as the active one.
+  found.sort((a, b) => Number(a.provider === activeProvider) - Number(b.provider === activeProvider));
+  for (const entry of found) {
+    if (status.keys.some(saved => saved.provider === entry.provider)) {
+      forgetLegacy(storage, entry.provider); // the encrypted copy wins
+      continue;
+    }
+    try {
+      status = await keyRequest<AIKeyStatus>("/api/ai/keys", {
+        method: "PUT",
+        body: JSON.stringify({ provider: entry.provider, apiKey: entry.key, model: entry.model || undefined, makeActive: entry.provider === activeProvider }),
+      });
+      forgetLegacy(storage, entry.provider);
+    } catch (error) {
+      if (error instanceof AIKeyRequestError && error.status === 400) forgetLegacy(storage, entry.provider);
+      else return; // try again next time
+    }
+  }
+  try {
+    if (BYOK_PROVIDER_IDS.every(provider => !storage.getItem(LEGACY_STORAGE.keyPrefix + provider))) storage.removeItem(LEGACY_STORAGE.provider);
+  } catch { /* ignore */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* The provider the chat talks through                                  */
+/* ------------------------------------------------------------------ */
 
 interface NeutralChunk {
   type?: "token" | "usage" | "error";
@@ -137,10 +211,12 @@ interface NeutralChunk {
 
 export class MissingKeyError extends Error {
   constructor() {
-    super("Please provide an API key in AI Settings.");
+    super("Please add your API key in AI Settings.");
     this.name = "MissingKeyError";
   }
 }
+
+export interface ActiveAIKey { provider: BYOKProviderId; model: string }
 
 export class BYOKProvider implements AIProvider {
   readonly providerId: BYOKProviderId;
@@ -148,26 +224,17 @@ export class BYOKProvider implements AIProvider {
   readonly modelId: string;
   readonly modelName: string;
 
-  private settings: StoredBYOKSettings;
-
-  constructor(settings?: StoredBYOKSettings | null) {
-    const stored = settings ?? readStoredBYOKSettings();
-    if (!stored) throw new MissingKeyError();
-    this.settings = stored;
-    this.providerId = stored.provider;
-    this.modelId = stored.model;
-    const option = BYOK_PROVIDER_OPTIONS.find(item => item.id === stored.provider);
-    const modelLabel = option?.models.find(model => model.id === stored.model)?.label ?? stored.model;
-    this.modelName = `${option?.label ?? "Your AI"} · ${modelLabel}`;
-  }
-
-  static isConfigured(): boolean {
-    return readStoredBYOKSettings() !== null;
+  constructor(active: ActiveAIKey) {
+    this.providerId = active.provider;
+    this.modelId = active.model;
+    const option = BYOK_PROVIDERS[active.provider];
+    const modelLabel = option.models.find(model => model.id === active.model)?.label.split(" — ")[0] ?? active.model;
+    this.modelName = `${option.shortLabel} · ${modelLabel}`;
   }
 
   async initialize(onProgress: (progress: AIProgress) => void): Promise<{ cached: boolean }> {
     onProgress({ progress: 0.4, text: "Connecting to your AI provider…", cached: false });
-    const response = await fetch("/api/ai/generate", { cache: "no-store", headers: byokHeaders(this.settings) });
+    const response = await fetch("/api/ai/generate", { cache: "no-store" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || "Could not reach the Folio AI service.");
     if (body.configured !== true) throw new MissingKeyError();
@@ -186,7 +253,7 @@ export class BYOKProvider implements AIProvider {
     onStage?.("Connecting to your AI provider…");
     const response = await fetch("/api/ai/generate", {
       method: "POST",
-      headers: byokHeaders(this.settings),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ taskId, messages }),
       signal,
     });

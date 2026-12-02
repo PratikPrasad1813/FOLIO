@@ -1,7 +1,9 @@
 import { desktopCorsPreflight, withDesktopCors } from "@/lib/sync-auth";
 import { estimateTokenCount, FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { aiError, aiJson, parseSmallJson, requireAIUser } from "@/lib/folio-ai/http";
-import { requireBYOKConfig, streamBYOKChat, type BYOKConfig } from "@/lib/folio-ai/byok-service";
+import { streamBYOKChat, type BYOKConfig } from "@/lib/folio-ai/byok-service";
+import { resolveBYOKConfig } from "@/lib/folio-ai/resolve-config";
+import { markGenerationDone, markGenerationLive } from "@/lib/folio-ai/live-generations";
 import { claimProviderRequest, getAITaskById, touchAITaskHeartbeat } from "@/lib/folio-ai/tasks-service";
 import { AIRequestError } from "@/lib/folio-ai/errors";
 
@@ -21,22 +23,23 @@ interface ChatMessage {
 }
 
 /**
- * GET: reports whether the request carries usable BYOK credentials.
- * No server-side provider key exists; the user's own key is the only key.
+ * GET: reports whether a usable AI key is saved (or, for apps older than V1.8,
+ * sent in the request headers). The key itself is never returned.
  */
 async function handleGET(request: Request) {
   try {
-    await requireAIUser(request);
+    const user = await requireAIUser(request);
     let configured = false;
     let provider = "";
     let model = "";
     try {
-      const config = requireBYOKConfig(request);
+      const config = await resolveBYOKConfig(request, user.id);
       configured = true;
       provider = config.provider;
       model = config.model;
-    } catch {
-      configured = false;
+    } catch (error) {
+      // "No key yet" is a normal answer; anything else (for example a server without an encryption key) must be shown.
+      if (!(error instanceof AIRequestError) || error.code !== "api_key_required") throw error;
     }
     return aiJson({ configured, provider, model });
   } catch (error) {
@@ -81,14 +84,8 @@ async function handlePOST(request: Request) {
       throw new AIRequestError("A user message is required to generate a response.", 400, "user_message_required");
     }
 
-    // BYOK: credentials come from the user, never from the server environment.
-    let config: BYOKConfig;
-    try {
-      config = requireBYOKConfig(request);
-    } catch (error) {
-      if (error instanceof AIRequestError) throw error;
-      throw new AIRequestError("Please provide an API key in AI Settings.", 400, "api_key_required");
-    }
+    // BYOK: the person's own key, opened from the encrypted store. Never from the server environment.
+    const config: BYOKConfig = await resolveBYOKConfig(request, user.id);
 
     const task = await getAITaskById(user.id, body.taskId);
     // "queued" is the fresh state right after POST /api/ai/tasks: the first
@@ -111,17 +108,26 @@ async function handlePOST(request: Request) {
         const send = (payload: Record<string, unknown>) => {
           streamController.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
         };
-        // While we wait on the provider the server vouches for the task itself, so a
-        // late or blocked check-in from the browser can never get it marked "stopped".
-        const keepAlive = setInterval(() => {
-          void touchAITaskHeartbeat(user.id, task.id).catch(() => {});
-        }, FOLIO_AI_CONFIG.serverHeartbeatIntervalMilliseconds);
+        // From here until the reply ends, this server vouches for the task: the task checker
+        // never calls a reply that is still streaming "stopped", and the check-in below keeps
+        // the database record fresh as well.
+        markGenerationLive(task.id);
+        const checkIn = () => {
+          touchAITaskHeartbeat(user.id, task.id).catch(error => {
+            console.warn("[folio-ai] could not refresh a task's check-in:", error instanceof Error ? error.message : error);
+          });
+        };
+        checkIn();
+        const keepAlive = setInterval(checkIn, FOLIO_AI_CONFIG.serverHeartbeatIntervalMilliseconds);
+        const startedAt = Date.now();
+        let firstWordAt = 0;
         let timedOut = false;
         let receivedText = false;
         const firstWordTimer = setTimeout(() => {
           timedOut = true;
           controller.abort(new Error(PROVIDER_TIMEOUT_MESSAGE));
         }, FIRST_TOKEN_TIMEOUT_MS);
+        console.info(`[folio-ai] reply started provider=${config.provider} model=${config.model} task=${task.id}`);
         try {
           await streamBYOKChat(config, {
             messages,
@@ -130,6 +136,7 @@ async function handlePOST(request: Request) {
             onToken: token => {
               if (!receivedText) {
                 receivedText = true;
+                firstWordAt = Date.now();
                 clearTimeout(firstWordTimer);
               }
               send({ type: "token", text: token });
@@ -140,6 +147,7 @@ async function handlePOST(request: Request) {
             },
           });
           if (!receivedText) throw new Error(PROVIDER_EMPTY_MESSAGE);
+          console.info(`[folio-ai] reply finished provider=${config.provider} task=${task.id} firstWordMs=${firstWordAt - startedAt} totalMs=${Date.now() - startedAt}`);
           streamController.close();
         } catch (error) {
           controller.abort(error);
@@ -151,7 +159,7 @@ async function handlePOST(request: Request) {
           } catch {
             // stream already closed
           }
-          console.error("Folio AI BYOK stream failed:", error);
+          console.error(`[folio-ai] reply failed provider=${config.provider} model=${config.model} task=${task.id} afterMs=${Date.now() - startedAt}${timedOut ? " (no first word)" : ""}:`, error instanceof Error ? error.message : error);
           // Close normally (not with an error) so the browser still receives the message above;
           // an errored stream throws away anything the browser has not read yet.
           try {
@@ -162,6 +170,7 @@ async function handlePOST(request: Request) {
         } finally {
           clearTimeout(firstWordTimer);
           clearInterval(keepAlive);
+          markGenerationDone(task.id);
           request.signal.removeEventListener("abort", abortUpstream);
         }
       },

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { ensureSchema } from "@/db/migrate";
 import {
@@ -8,6 +8,7 @@ import {
 } from "@/db/schema";
 import { FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
 import { AIRequestError } from "@/lib/folio-ai/errors";
+import { liveGenerationIds } from "@/lib/folio-ai/live-generations";
 import type { AIActionResult, AITaskRecord, AITaskStatus } from "@/lib/folio-ai/types";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -66,9 +67,15 @@ export async function reconcileStaleAITasks(
 
   return db.transaction(async tx => {
     await lockUser(tx, userId);
-    const staleCondition = explicitIds.length
-      ? or(lte(folioAiTasks.heartbeatAt, staleCutoff), inArray(folioAiTasks.id, explicitIds))
+    // A reply this server is still streaming is alive, whatever its last check-in says.
+    // (Tasks the browser itself reports as gone, after a reload, are still closed.)
+    const live = liveGenerationIds();
+    const quiet = live.length
+      ? and(lte(folioAiTasks.heartbeatAt, staleCutoff), notInArray(folioAiTasks.id, live))
       : lte(folioAiTasks.heartbeatAt, staleCutoff);
+    const staleCondition = explicitIds.length
+      ? or(quiet, inArray(folioAiTasks.id, explicitIds))
+      : quiet;
 
     const staleTasks = await tx
       .select()
@@ -88,11 +95,11 @@ export async function reconcileStaleAITasks(
     for (const task of staleTasks) {
       const wasExplicitReload = explicitIds.includes(task.id);
       const stage = task.partialContent.trim()
-        ? "Worker interrupted · partial output preserved"
-        : "Worker stopped before completion";
+        ? "Interrupted · partial reply saved"
+        : "Interrupted before the reply started";
       const errorMessage = wasExplicitReload
         ? "Generation was interrupted when the page reloaded. Any partial output was saved. You can resume or retry below."
-        : "The AI worker stopped responding before completion. Any partial output was saved. You can resume or retry below.";
+        : "Folio lost contact with this request for over a minute, so it was stopped. Nothing is wrong with your key. Any part of the reply that arrived was saved. Press Retry to ask again.";
 
       const [updatedTask] = await tx
         .update(folioAiTasks)

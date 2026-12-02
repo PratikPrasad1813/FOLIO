@@ -5,92 +5,38 @@
  * user's own credentials through request headers, and this module is the single
  * place where third-party AI SDKs are constructed or called:
  *
- *   anthropic   -> @anthropic-ai/sdk   (Claude 3.5 Sonnet / Haiku)
- *   openai      -> openai              (GPT-4o / GPT-4o-mini)
+ *   anthropic   -> @anthropic-ai/sdk   (Claude)
+ *   openai      -> openai              (GPT)
  *   openrouter  -> openai              (same SDK, OpenRouter base URL)
  *   google      -> openai              (same SDK, Google AI Studio's official
  *                                      OpenAI-compatible endpoint)
  *
- * Nothing here may read provider credentials from the environment; a request
- * without a user-supplied key fails fast with `api_key_required`.
+ * Nothing here may read provider credentials from the environment. The person's
+ * key arrives already opened (see @/lib/folio-ai/key-store) or, for apps older
+ * than V1.8, in request headers; a request without a key fails fast with
+ * `api_key_required`.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { AIRequestError } from "@/lib/folio-ai/errors";
 import { FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
+import { explainProviderError } from "@/lib/folio-ai/provider-errors";
 
-export type BYOKProviderId = "anthropic" | "openai" | "openrouter" | "google";
+import {
+  BYOK_PROVIDER_IDS,
+  BYOK_PROVIDERS,
+  isBYOKProviderId,
+  type BYOKProviderId,
+  type BYOKProviderMeta,
+} from "@/lib/folio-ai/provider-catalog";
 
-export const BYOK_PROVIDER_IDS: BYOKProviderId[] = ["anthropic", "openai", "openrouter", "google"];
+export { BYOK_PROVIDER_IDS, BYOK_PROVIDERS, isBYOKProviderId };
+export type { BYOKProviderId, BYOKProviderMeta };
 
 export interface BYOKConfig {
   provider: BYOKProviderId;
   apiKey: string;
   model: string;
-}
-
-export interface BYOKProviderMeta {
-  id: BYOKProviderId;
-  label: string;
-  defaultModel: string;
-  models: { id: string; label: string }[];
-  keyUrl: string;
-  keyLabel: string;
-}
-
-export const BYOK_PROVIDERS: Record<BYOKProviderId, BYOKProviderMeta> = {
-  anthropic: {
-    id: "anthropic",
-    label: "Anthropic (Claude 3.5 Sonnet)",
-    defaultModel: "claude-3-5-sonnet-20241022",
-    models: [
-      { id: "claude-3-5-sonnet-20241022", label: "Claude 3.5 Sonnet — best quality" },
-      { id: "claude-3-5-haiku-20241022", label: "Claude 3.5 Haiku — fastest" },
-    ],
-    keyUrl: "https://console.anthropic.com/settings/keys",
-    keyLabel: "console.anthropic.com",
-  },
-  openai: {
-    id: "openai",
-    label: "OpenAI (GPT-4o)",
-    defaultModel: "gpt-4o-mini",
-    models: [
-      { id: "gpt-4o-mini", label: "GPT-4o mini — efficient default" },
-      { id: "gpt-4o", label: "GPT-4o — most capable" },
-    ],
-    keyUrl: "https://platform.openai.com/api-keys",
-    keyLabel: "platform.openai.com",
-  },
-  openrouter: {
-    id: "openrouter",
-    label: "OpenRouter (multi-provider)",
-    defaultModel: "openai/gpt-4o-mini",
-    models: [
-      { id: "openai/gpt-4o-mini", label: "OpenAI GPT-4o mini" },
-      { id: "openai/gpt-4o", label: "OpenAI GPT-4o" },
-      { id: "anthropic/claude-3.5-sonnet", label: "Anthropic Claude 3.5 Sonnet" },
-      { id: "anthropic/claude-3.5-haiku", label: "Anthropic Claude 3.5 Haiku" },
-    ],
-    keyUrl: "https://openrouter.ai/keys",
-    keyLabel: "openrouter.ai/keys",
-  },
-  google: {
-    id: "google",
-    label: "Google AI Studio (Gemini)",
-    defaultModel: "gemini-3.5-flash-lite",
-    models: [
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite — fast default" },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash — most intelligent Flash" },
-      { id: "gemini-4-argon", label: "Gemini 4 Argon — flagship reasoning" },
-      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro — advanced reasoning (preview)" },
-    ],
-    keyUrl: "https://aistudio.google.com/apikey",
-    keyLabel: "aistudio.google.com",
-  },
-};
-
-export function isBYOKProviderId(value: unknown): value is BYOKProviderId {
-  return typeof value === "string" && (BYOK_PROVIDER_IDS as string[]).includes(value);
 }
 
 const HEADER_KEY = "x-user-ai-key";
@@ -149,51 +95,61 @@ export function createBYOKClient(config: BYOKConfig): { kind: "anthropic"; clien
 }
 
 /**
- * Translates provider SDK failures (rejected keys, rate limits, bad requests)
- * into AIRequestErrors so every BYOK provider surfaces the same calm, actionable
- * message. Unknown or non-HTTP failures fall through unchanged to the generic
- * handler in @/lib/folio-ai/http.
+ * Translates provider SDK failures (rejected keys, rate limits, missing models, a
+ * provider outage, a dropped connection) into AIRequestErrors, so every provider
+ * shows the same calm, specific message. Cancelling a request (AbortError) passes
+ * through untouched.
  */
-function wrapProviderError(error: unknown): unknown {
+function wrapProviderError(config: BYOKConfig, error: unknown): unknown {
   if (error instanceof AIRequestError) return error;
-  const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 0;
-  if (status < 400) return error; // includes AbortError and network teardown
-  const raw = error instanceof Error ? error.message : String(error);
-  if (status === 401 || status === 403 || /api[ _-]?key|unregistered|authentication/i.test(raw)) {
-    return new AIRequestError("Your AI provider rejected the API key. Check the provider and key in AI Settings.", 502, "provider_auth_error");
-  }
-  if (status === 429) {
-    return new AIRequestError("Your AI provider is rate limiting this key. Wait a moment and try again.", 502, "provider_rate_limited");
-  }
-  return new AIRequestError("Your AI provider could not complete this request. Try again or pick another model in AI Settings.", 502, "provider_error");
+  if ((error as { name?: string })?.name === "AbortError" || (error as { name?: string })?.name === "APIUserAbortError") return error;
+  const explained = explainProviderError(config.provider, config.model, error, [config.apiKey]);
+  // One line for whoever runs the server: what failed, never the key.
+  console.error(`[folio-ai] ${config.provider} request failed`, { model: config.model, status: (error as { status?: unknown })?.status, code: explained.code, detail: explained.detail });
+  return new AIRequestError(explained.message, explained.status, explained.code);
 }
+
+/** OpenAI models that think before they answer (the GPT-5 family and the o-series). */
+function isOpenAIReasoningModel(model: string): boolean {
+  return /^(?:gpt-5|o\d)/i.test(model.trim());
+}
+
+type ChatLimits =
+  | { max_tokens: number; reasoning_effort?: "low" }
+  | { max_completion_tokens: number; reasoning_effort?: "low" };
 
 /**
  * Length and "thinking" settings for the OpenAI-style providers.
  *
- * Google's Gemini 3 and 4 models think before they answer, and Google counts that
- * thinking toward the length limit. With a small limit and the default thinking
- * level the model can use up everything it is allowed and write no reply at all,
- * so Gemini gets more room and a lighter thinking level (`reasoning_effort`).
- * Everyone else keeps the normal limit.
+ * Models that think before they answer (Google's Gemini 3 and 4, OpenAI's GPT-5 and
+ * o-series) count that thinking toward the length limit. With a small limit and the
+ * default thinking level, such a model can use up everything it is allowed and write
+ * no reply at all, so these get more room and a lighter thinking level
+ * (`reasoning_effort`). Everyone else keeps the normal limit.
  */
 export function openAIChatLimits(
   provider: BYOKProviderId,
+  model: string,
   maxOutputTokens: number,
   withReasoning = true,
-): { max_tokens: number; reasoning_effort?: "low" } | { max_completion_tokens: number } {
-  if (provider === "google") {
-    return {
-      max_tokens: Math.max(4096, maxOutputTokens * 4),
-      ...(withReasoning ? { reasoning_effort: "low" as const } : {}),
-    };
-  }
+): ChatLimits {
+  const effort = withReasoning ? { reasoning_effort: "low" as const } : {};
+  if (provider === "google") return { max_tokens: Math.max(4096, maxOutputTokens * 4), ...effort };
+  if (provider === "openrouter") return { max_tokens: Math.max(2048, maxOutputTokens * 2) };
+  if (isOpenAIReasoningModel(model)) return { max_completion_tokens: Math.max(4096, maxOutputTokens * 4), ...effort };
   return { max_completion_tokens: Math.max(256, maxOutputTokens) };
 }
 
-/** True when the provider refused the request itself (HTTP 400), for example an option it does not know. */
-function isBadRequest(error: unknown): boolean {
-  return (error as { status?: unknown })?.status === 400;
+/** True when the thinking option is part of the request, so asking again without it makes sense. */
+function sendsReasoning(provider: BYOKProviderId, model: string): boolean {
+  return provider === "google" || (provider === "openai" && isOpenAIReasoningModel(model));
+}
+
+/** The provider refused the request itself and a plainer request might be accepted (for example an option the model does not know). */
+function mayRetryWithoutReasoning(config: BYOKConfig, error: unknown): boolean {
+  if (!sendsReasoning(config.provider, config.model)) return false;
+  if (error instanceof AIRequestError) return false;
+  return explainProviderError(config.provider, config.model, error, [config.apiKey]).retryableWithoutReasoning;
 }
 
 export interface StreamChatOptions {
@@ -230,16 +186,21 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
         { signal: options.signal },
       );
     } catch (error) {
-      throw wrapProviderError(error);
+      throw wrapProviderError(config, error);
     }
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
-        options.onToken(event.delta.text);
-      } else if (event.type === "message_start" && event.message.usage?.input_tokens !== undefined) {
-        options.onUsage?.({ promptTokens: event.message.usage.input_tokens });
-      } else if (event.type === "message_delta" && event.usage?.output_tokens !== undefined) {
-        options.onUsage?.({ outputTokens: event.usage.output_tokens });
+    try {
+      for await (const event of stream) {
+        if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
+          options.onToken(event.delta.text);
+        } else if (event.type === "message_start" && event.message.usage?.input_tokens !== undefined) {
+          options.onUsage?.({ promptTokens: event.message.usage.input_tokens });
+        } else if (event.type === "message_delta" && event.usage?.output_tokens !== undefined) {
+          options.onUsage?.({ outputTokens: event.usage.output_tokens });
+        }
       }
+    } catch (error) {
+      // A problem in the middle of the answer (provider overloaded, connection dropped) reads like any other.
+      throw wrapProviderError(config, error);
     }
     return;
   }
@@ -248,7 +209,7 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
     client.client.chat.completions.create(
       {
         model: config.model,
-        ...openAIChatLimits(config.provider, options.maxOutputTokens, withReasoning),
+        ...openAIChatLimits(config.provider, config.model, options.maxOutputTokens, withReasoning),
         messages: systemText
           ? [{ role: "system" as const, content: systemText }, ...chatMessages]
           : chatMessages,
@@ -263,21 +224,25 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
       stream = await openStream(true);
     } catch (error) {
       // If this model does not accept the thinking option, ask again without it.
-      if (config.provider !== "google" || !isBadRequest(error)) throw error;
+      if (!mayRetryWithoutReasoning(config, error)) throw error;
       stream = await openStream(false);
     }
   } catch (error) {
-    throw wrapProviderError(error);
+    throw wrapProviderError(config, error);
   }
-  for await (const chunk of stream) {
-    const token = chunk.choices?.[0]?.delta?.content;
-    if (token) options.onToken(token);
-    if (chunk.usage) {
-      options.onUsage?.({
-        promptTokens: chunk.usage.prompt_tokens ?? undefined,
-        outputTokens: chunk.usage.completion_tokens ?? undefined,
-      });
+  try {
+    for await (const chunk of stream) {
+      const token = chunk.choices?.[0]?.delta?.content;
+      if (token) options.onToken(token);
+      if (chunk.usage) {
+        options.onUsage?.({
+          promptTokens: chunk.usage.prompt_tokens ?? undefined,
+          outputTokens: chunk.usage.completion_tokens ?? undefined,
+        });
+      }
     }
+  } catch (error) {
+    throw wrapProviderError(config, error);
   }
 }
 
@@ -414,7 +379,7 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
         { maxRetries: 0 },
       );
     } catch (error) {
-      throw wrapProviderError(error);
+      throw wrapProviderError(config, error);
     }
     raw = response.content
       .map(block => (block.type === "text" ? block.text : ""))
@@ -426,7 +391,7 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
       client.client.chat.completions.create(
         {
           model: config.model,
-          ...openAIChatLimits(config.provider, maxOutputTokens, withReasoning),
+          ...openAIChatLimits(config.provider, config.model, maxOutputTokens, withReasoning),
           messages: [
             { role: "system" as const, content: WORKSPACE_AI_SYSTEM_PROMPT },
             { role: "user" as const, content: prompt },
@@ -440,11 +405,11 @@ export async function executeWorkspaceAI(prompt: string, config: BYOKConfig): Pr
       try {
         response = await planRequest(true);
       } catch (error) {
-        if (config.provider !== "google" || !isBadRequest(error)) throw error;
+        if (!mayRetryWithoutReasoning(config, error)) throw error;
         response = await planRequest(false);
       }
     } catch (error) {
-      throw wrapProviderError(error);
+      throw wrapProviderError(config, error);
     }
     raw = (response.choices?.[0]?.message?.content ?? "").trim();
   }

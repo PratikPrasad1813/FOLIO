@@ -72,6 +72,7 @@ const {
   emailVerifications,
   folioAiConversations,
   folioAiDailyUsage,
+  folioAiKeys,
   folioAiMessages,
   folioAiPreferences,
   folioAiUsageReservations,
@@ -289,6 +290,7 @@ try {
     content: "Hello AI",
   });
   await db.insert(folioAiPreferences).values({ userId: userA.id, assistantName: "Folio AI" });
+  await db.insert(folioAiKeys).values({ userId: userA.id, provider: "google", secretEnc: "v2.sealed", last4: "abcd", model: "gemini-3.5-flash-lite", active: true });
   await db.insert(folioAiDailyUsage).values({ userId: userA.id, usageDate: "2026-11-02", completedMessageCount: 1 });
   await db.insert(folioAiUsageReservations).values({
     userId: userA.id,
@@ -338,6 +340,7 @@ try {
     folioAiUsageReservations,
     folioAiDailyUsage,
     folioAiPreferences,
+    folioAiKeys,
     reminderDeliveries,
     notifications,
     notificationPreferences,

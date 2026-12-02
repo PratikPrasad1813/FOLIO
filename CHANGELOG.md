@@ -3,6 +3,33 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.8 — 2026-12-02
+
+### Security
+- **Your AI key is now encrypted and kept on the server, not in your browser.** The key is sealed with AES-256-GCM (its own encryption key per saved key, derived from the server's `FOLIO_ENCRYPTION_KEY` with a fresh random salt and IV) and is bound to your account and provider, so a copied value will not open for anyone else. After you save it, Folio shows only its last four characters (`••••••••ab12`); the browser and the desktop app never hold the key again, and chat requests no longer carry it.
+- **Old keys are moved automatically.** The first time Folio AI opens after the update, a key still stored in the browser (V1.6 and earlier) is uploaded to the encrypted store and wiped from the browser.
+- **Rotating the server secret is safe.** Put the old secret in `FOLIO_ENCRYPTION_KEY_PREVIOUS`: saved keys keep working and are sealed again with the new one. If the old secret is simply dropped, people are asked to paste their key again.
+- A server without an encryption secret refuses to save AI keys and says so in AI Settings instead of storing them weakly. Keys are deleted with the account. Privacy page updated.
+- Keys are checked before they are saved (spaces, odd characters, a key that belongs to another provider) with a plain-English message.
+
+### Fixed
+- **"Worker stopped before completion" can no longer happen to a reply that is still streaming.** The server now knows which replies it is writing and the task checker never closes those, whatever happens to the browser's or the database's check-ins. A task is closed only when its reply is really over and nothing has checked in for 60 seconds, with a plain message ("Folio lost contact with this request… Press Retry").
+- **Provider errors are specific for all four providers.** Anthropic, OpenAI, OpenRouter and Google now explain, in plain English, a key that was not accepted, no credit left, a used-up quota, a missing model, a provider outage, a dropped connection or a region block, instead of one generic line. Problems in the middle of a reply read the same way.
+- **GPT-5 and o-series models could write no reply** for the same reason Gemini could: they think first and the thinking counts toward the length limit. They now get the same lighter thinking level and room as Gemini, with a retry if the model refuses the option. OpenRouter now uses `max_tokens`, the name OpenRouter documents.
+- The default Anthropic models were retired versions; the list now offers Claude Sonnet 5.5 (default), Haiku 5.5 and Opus 5.5.
+
+### Added
+- **Test connection** in AI Settings: sends one tiny message and tells you whether the key, the model and the provider work, how fast, or exactly what is wrong.
+- **Refresh list** in AI Settings: loads the models your key can really use from the provider. The Model box accepts any model name the provider offers.
+- Saved keys show as "saved & encrypted" with Replace key and Remove key. A tick marks each provider that has a key.
+- One log line per reply on the server (`reply started`, `reply finished` with the time to the first word, or `reply failed` with the reason). Keys never appear in logs.
+- Docs: new "How your API key is protected" section; "When a reply is slow or fails" now covers every provider and Test connection.
+- Tests: encryption vault (tampering, other account, rotation), key rules, provider error messages, limits for every provider. All are in the release pipeline.
+
+### Changed
+- `GET/PUT/DELETE /api/ai/keys`, `POST /api/ai/keys/test` and `POST /api/ai/keys/models` are new. Folio apps older than V1.8 still send the key in headers and keep working until they update; the server then stores nothing for them.
+- Database: new table `folio_ai_keys` (migration `0014_folio_ai_keys`, applied automatically on start).
+
 ## V1.6 — 2026-11-29
 
 ### Fixed

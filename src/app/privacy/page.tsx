@@ -42,8 +42,10 @@ export default function PrivacyPage() {
             Folio AI sends your prompt, relevant conversation context, and selected workspace context to the AI
             provider you connect with your own API key for inference. Your provider processes that information under
             its own terms and data-use settings. Do not put passwords, API keys, government identifiers, or other
-            unnecessary sensitive details into AI prompts. Your API key is stored in your browser and is only used to
-            route your own requests; it is not shared with other accounts.
+            unnecessary sensitive details into AI prompts. Your API key is saved on Folio’s server in encrypted form
+            (AES-256-GCM, tied to your account) and is never sent back to your browser or app: only its last four
+            characters are shown. It is opened only to send your own requests to your provider, it is not shared with
+            other accounts, and you can remove it at any time in AI Settings. Deleting your account deletes it too.
           </p>
           <p>
             Folio does not count or limit your AI use. Your provider’s own rate limits and any billing enabled

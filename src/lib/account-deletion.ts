@@ -7,6 +7,7 @@ import {
   emailVerifications,
   folioAiConversations,
   folioAiDailyUsage,
+  folioAiKeys,
   folioAiMessages,
   folioAiPreferences,
   folioAiTasks,
@@ -140,6 +141,7 @@ export async function deleteUserAccount(
     await tx.delete(folioAiUsageReservations).where(eq(folioAiUsageReservations.userId, user.id));
     await tx.delete(folioAiDailyUsage).where(eq(folioAiDailyUsage.userId, user.id));
     await tx.delete(folioAiPreferences).where(eq(folioAiPreferences.userId, user.id));
+    await tx.delete(folioAiKeys).where(eq(folioAiKeys.userId, user.id));
 
     // Notifications and reminders
     await tx.delete(reminderDeliveries).where(eq(reminderDeliveries.userId, user.id));

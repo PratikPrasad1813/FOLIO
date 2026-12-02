@@ -549,7 +549,7 @@ async function runTaskLifecycle(
     const errorMessage = isUserCancel || recoveredPlan
       ? null
       : isStall
-        ? "The AI worker stopped producing output for 5 minutes. Any partial output was saved. You can resume or retry."
+        ? "Folio stopped waiting because nothing came back for 5 minutes. Any part of the reply that arrived was saved. Press Retry to ask again."
         : isContextLimit
           ? "This request is too large to send in one go. Start a new chat or split it into smaller prompts."
         : error instanceof Error

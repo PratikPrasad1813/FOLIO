@@ -377,8 +377,9 @@ try {
   const page = await context.newPage();
   await page.goto(`${base}/ai`, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Folio AI", exact: true }).waitFor({ timeout: 30_000 });
-
-  await page.getByText(/Your assistant is working through your request/).waitFor({ timeout: 20_000 });
+  // Nothing has been sent yet, so there is no "working through your request" note to wait for here.
+  await page.locator("#folio-ai-message").waitFor({ timeout: 30_000 });
+  await page.locator("#folio-ai-message").isEnabled();
 
   /* ---------------------------------------------------------------------- */
   /* Test 1 & 8: A normal AI request completes & persists                   */
@@ -426,12 +427,18 @@ try {
 
   // Wait for running bar to appear, then navigate away to /projects via sidebar
   await page.locator(".fa-live-task-bar").waitFor({ timeout: 10_000 });
-  await page.getByRole("link", { name: "Projects" }).click();
+  // The Folio AI page is full screen, so leave it with its "Back to Folio" button first.
+  const backToFolio = page.getByRole("button", { name: "Go back to Folio" });
+  if (await backToFolio.count()) {
+    await backToFolio.click();
+    await page.waitForURL(url => !url.pathname.startsWith("/ai"), { timeout: 15_000 });
+  }
+  await page.getByRole("link", { name: "Projects" }).first().click();
   await page.waitForURL("**/projects", { timeout: 15_000 });
   await page.waitForTimeout(700);
 
   // Navigate back to /ai and verify the task is still alive and finishes streaming!
-  await page.getByRole("link", { name: "Folio AI" }).click();
+  await page.getByRole("link", { name: "Folio AI" }).first().click();
   await page.waitForURL("**/ai", { timeout: 15_000 });
   await page
     .getByText(/Step 3: Finalizing priority recommendations\./)
@@ -464,7 +471,6 @@ try {
   /* ---------------------------------------------------------------------- */
   /* Test 5: Temporary network interruption does not create duplicate tasks */
   /* ---------------------------------------------------------------------- */
-  await page.getByText(/Your assistant is working through your request/).waitFor({ timeout: 20_000 });
   await page.evaluate(() => {
     window.__TEST_AI_MODE__ = "normal";
   });
