@@ -3,6 +3,17 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.9 — 2026-12-02
+
+### Fixed
+- **Folio AI now answers in the real app (web on Render and the Windows desktop app).** In the production build, the browser code that reads the AI's reply was left out of the bundle, because two files imported each other and the build tool dropped one. The reply arrived in under a second and then the chat crashed, stayed on "Running", and after a minute the server wrote "Folio lost contact" or "Worker stopped before completion". It did not happen in development mode, which is why earlier checks missed it. The two files no longer depend on each other.
+- **The chat can no longer be left stuck by a bug in reading a reply.** If turning a request into a Folio action ever fails, the reply is still saved and shown.
+- The plan card now lists the tasks by name instead of showing raw code, creating several tasks no longer asks you to tick a "destructive or bulk change" box, and the "Review only" button that did nothing was removed.
+
+### Added
+- **A build safety check** (`scripts/check-client-bundle.mjs`, run at the end of `npm run build`). It opens the finished browser bundle and stops the build with a plain message if any code Folio AI needs is missing. A broken build can no longer reach Render or the installer.
+- Unit tests for reading AI replies (`intent-pipeline.test.ts`), added to the GitHub release check.
+
 ## V1.8 — 2026-12-02
 
 ### Security

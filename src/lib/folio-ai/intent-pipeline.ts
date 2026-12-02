@@ -120,6 +120,16 @@ export function sanitizeModelJson(raw: string): string {
   return text;
 }
 
+/** Extract an action plan from an assistant reply, if present. */
+export function extractActionPlan(content: string): { id: string; params: Record<string, unknown> }[] | null {
+  try {
+    return repairAndExtractActionPlan(content);
+  } catch {
+    // Reading a reply must never be what stops a chat: no plan found is a normal answer.
+    return null;
+  }
+}
+
 /**
  * Multi-strategy action plan extractor.
  * Tries explicit tags, balanced braces, markdown blocks, and bare JSON,

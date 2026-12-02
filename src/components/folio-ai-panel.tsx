@@ -47,8 +47,8 @@ import {
   startBackgroundAITask,
   subscribeToTaskRuntime,
 } from "@/lib/folio-ai/task-manager";
-import { ACTION_BY_ID, extractActionPlan, AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE } from "@/lib/folio-ai/actions";
-import type { WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
+import { ACTION_BY_ID, AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE } from "@/lib/folio-ai/actions";
+import { extractActionPlan, type WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
 import { FolioAIMarkdown } from "@/components/folio-ai-markdown";
 import { AIAvatar, AI_POKE_MOODS, type AIAvatarState } from "@/components/folio-ai-mark";
 import {
@@ -352,6 +352,20 @@ interface ActionPreviewCardProps {
   onExecute: (messageId: string, actions: { id: string; params: Record<string, unknown> }[]) => void;
 }
 
+/** One short, readable line for a plan parameter (a list of tasks reads as its titles, not raw JSON). */
+function describeParam(key: string, value: unknown): string {
+  if (Array.isArray(value)) {
+    const titles = value
+      .map(item => (item && typeof item === "object" ? String((item as Record<string, unknown>).title ?? (item as Record<string, unknown>).name ?? "") : String(item)))
+      .filter(Boolean);
+    if (!titles.length) return `${key}: ${value.length} item${value.length === 1 ? "" : "s"}`;
+    const shown = titles.slice(0, 4).join("; ");
+    return `${key} (${value.length}): ${shown}${titles.length > 4 ? ` and ${titles.length - 4} more` : ""}`;
+  }
+  if (value && typeof value === "object") return `${key}: ${JSON.stringify(value)}`;
+  return `${key}: ${String(value)}`;
+}
+
 function ActionPreviewCard({ messageId, actions, status, results, onExecute }: ActionPreviewCardProps) {
   const [confirmed, setConfirmed] = useState(false);
   const needsConfirmation = actions.some(entry => ACTION_BY_ID[entry.id]?.confirmation !== "none");
@@ -390,7 +404,7 @@ function ActionPreviewCard({ messageId, actions, status, results, onExecute }: A
             ? Object.entries(entry.params)
                 .filter(([, value]) => value !== undefined && value !== null && value !== "" && value !== false)
                 .slice(0, 6)
-                .map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+                .map(([key, value]) => describeParam(key, value))
                 .join(", ")
             : "";
           return (
@@ -417,7 +431,6 @@ function ActionPreviewCard({ messageId, actions, status, results, onExecute }: A
       )}
       {status === "pending" && (
         <div className="fa-action-actions">
-          <button type="button" className="pj-btn is-secondary is-sm" disabled={running}>Review only</button>
           <button
             type="button"
             className="pj-btn is-primary is-sm"

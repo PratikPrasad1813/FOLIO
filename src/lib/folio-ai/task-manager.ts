@@ -1,8 +1,7 @@
 "use client";
 
 import { estimateTokenCount, FOLIO_AI_CONFIG } from "@/lib/folio-ai/config";
-import { extractActionPlan } from "@/lib/folio-ai/actions";
-import { parseNaturalLanguageIntent, type WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
+import { extractActionPlan, parseNaturalLanguageIntent, type WorkspaceSummaryContext } from "@/lib/folio-ai/intent-pipeline";
 import type { AIProvider, ChatMessage } from "@/lib/folio-ai/provider";
 import type {
   AIActionResult,
@@ -12,6 +11,19 @@ import type {
 import type { AiConversation } from "@/lib/use-ai-conversations";
 
 const TAB_RUNNING_TASKS_KEY = "folio.ai.tabRunningTaskIds";
+
+/**
+ * The "turn a request into a Folio action" step is a convenience. If it ever fails, the
+ * reply itself must still be saved and shown, so a failure here returns "nothing found".
+ */
+function guessActions(prompt: string, context?: WorkspaceSummaryContext): { id: string; params: Record<string, unknown> }[] | null {
+  try {
+    return parseNaturalLanguageIntent(prompt, context)?.actions ?? null;
+  } catch (error) {
+    console.warn("[folio-ai] could not turn the request into an action:", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 export interface LiveTaskSnapshot {
   task: AITaskRecord;
@@ -465,9 +477,9 @@ async function runTaskLifecycle(
 
     let parsedPlan = extractActionPlan(finalText);
     if (!parsedPlan && options.prompt) {
-      const intentResult = parseNaturalLanguageIntent(options.prompt, options.workspaceContext);
-      if (intentResult?.actions?.length) {
-        parsedPlan = intentResult.actions;
+      const guessed = guessActions(options.prompt, options.workspaceContext);
+      if (guessed?.length) {
+        parsedPlan = guessed;
       }
     }
     const finalStatus: AITaskStatus = parsedPlan ? "waiting" : "completed";
@@ -537,7 +549,7 @@ async function runTaskLifecycle(
       /(?:context|prompt).{0,40}(?:length|window|limit|size|exceed|too (?:long|large))|(?:maximum|max).{0,30}(?:context|sequence|token|length)|too many tokens/i.test(error.message);
 
     const recoveredActions = !isUserCancel && options.prompt
-      ? parseNaturalLanguageIntent(options.prompt, options.workspaceContext)?.actions ?? null
+      ? guessActions(options.prompt, options.workspaceContext)
       : null;
     const recoveredPlan = recoveredActions?.length ? { actions: recoveredActions } : null;
     const recoveredContent = "I prepared the requested Folio action for your review below.";

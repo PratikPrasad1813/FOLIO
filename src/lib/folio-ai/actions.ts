@@ -209,7 +209,7 @@ export const FOLIO_AI_ACTIONS: readonly AIActionDefinition[] = [
         : { enabled: false, timing: "1h_before" as const, dueTime: null, customLocal: null },
     };
   }),
-  workspaceAction("create_tasks", "Create multiple tasks", "Create several tasks from one instruction.", "bulk", {
+  workspaceAction("create_tasks", "Create multiple tasks", "Create several tasks from one instruction.", "none", {
     tasks: { type: "text", label: "Task definitions" },
   }, (input) => {
     const value = isObject(input) ? input : {};
@@ -393,8 +393,6 @@ export { ActionValidationError };
 export const AI_ACTION_PLAN_OPEN = "[AI_ACTION_PLAN]";
 export const AI_ACTION_PLAN_CLOSE = "[/AI_ACTION_PLAN]";
 
-/** Extract an action plan from an assistant reply, if present. */
-export function extractActionPlan(content: string): { id: string; params: Record<string, unknown> }[] | null {
-  const { repairAndExtractActionPlan } = require("@/lib/folio-ai/intent-pipeline");
-  return repairAndExtractActionPlan(content);
-}
+// extractActionPlan lives in "./intent-pipeline". It used to be here and load that file with require(),
+// which made the two files depend on each other. The production browser bundle then left the whole
+// reply-reading code out, and every chat reply failed after it arrived.
