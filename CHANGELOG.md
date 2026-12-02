@@ -3,6 +3,22 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.11 — 2026-12-02
+
+### Added
+- **Folio AI can ask structured multiple-choice questions for missing context.** It can present up to four contextual questions with selectable answers and an optional custom answer, then continue with the person's actual choices.
+- Conversation titles now summarize the first request instead of showing raw or overly generic text. Test prompts become names such as "Test preparation plan", while app prompts become plans named after the app.
+- Reloading Folio AI now opens a fresh chat while preserving the database-backed conversation history in the sidebar.
+
+### Changed
+- Action previews and partial-output cards now wrap long values, scroll when needed and keep status badges from forcing the card wider than the chat.
+- Small-screen clarification answers and action cards use compact, wrapping layouts.
+
+### Fixed
+- Reload no longer silently resumes the previous active chat by accident; the saved conversations remain available and every reload begins in a new chat.
+- The partial-output UI no longer shows raw action JSON or lets long plan values escape the card.
+- The AI prompt requires honest, verified claims: action success is reported only after Folio confirms the workspace operation.
+
 ## V1.10 — 2026-12-02
 
 ### Added

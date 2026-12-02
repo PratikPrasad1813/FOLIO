@@ -136,6 +136,36 @@
 .fa-action-results p.is-error { color:var(--tone-red); }
 .fa-action-results svg { flex-shrink:0; margin-top:1px; }
 
+.fa-clarification-card {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.fa-clarification-head { display:flex; align-items:flex-start; gap:8px; margin-bottom:10px; color:var(--accent-strong); }
+.fa-clarification-head > div { display:flex; flex-direction:column; min-width:0; }
+.fa-clarification-head strong { color:var(--heading); font-size:10.5px; }
+.fa-clarification-head small { margin-top:2px; color:var(--muted); font-size:9px; line-height:1.45; }
+.fa-clarification-question { margin:0 0 9px; padding:0; border:0; min-width:0; }
+.fa-clarification-question legend { margin-bottom:6px; color:var(--text-soft); font-size:9.5px; font-weight:640; line-height:1.45; }
+.fa-clarification-options { display:flex; flex-wrap:wrap; gap:6px; }
+.fa-clarification-options label { display:flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2); color:var(--text-soft); cursor:pointer; font-size:9px; }
+.fa-clarification-options label:has(input:checked) { border-color:var(--accent-ring); background:var(--accent-soft); color:var(--accent-strong); }
+.fa-clarification-options input { accent-color:var(--accent); }
+.fa-clarification-custom { width:100%; min-height:34px; margin-top:7px; padding:7px 9px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:9.5px; }
+.fa-clarification-actions { display:flex; justify-content:flex-end; }
+.fa-action-head { min-width:0; }
+.fa-action-head > div:nth-child(2) { min-width:0; }
+.fa-action-head .fa-task-badge { margin-left:auto; flex-shrink:0; white-space:nowrap; }
+.fa-action-list { max-height:260px; overflow-y:auto; }
+.fa-action-list li { min-width:0; }
+.fa-action-list > li > div { flex-wrap:wrap; }
+.fa-action-list span { white-space:normal; overflow:visible; text-overflow:clip; line-height:1.45; }
+.fa-action-results { max-height:220px; overflow-y:auto; }
+.fa-action-results p { min-width:0; overflow-wrap:anywhere; }
+
 .fa-settings-modal, .fa-onboarding-modal { width:560px; }
 .fa-settings-body, .fa-onboarding { padding:0 26px 24px; }
 .fa-settings-section { padding-bottom:17px; margin-bottom:17px; border-bottom:1px solid var(--border); }

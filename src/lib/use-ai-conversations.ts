@@ -33,15 +33,6 @@ export interface ConversationResponse {
   tasks?: AITaskRecord[];
 }
 
-function readStoredConversationId(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return sessionStorage.getItem(ACTIVE_CONVERSATION_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function writeStoredConversationId(id: string | null) {
   if (typeof window === "undefined") return;
   try {
@@ -59,7 +50,7 @@ function writeStoredConversationId(id: string | null) {
  */
 export function useAiConversations() {
   const [conversations, setConversations] = useState<AiConversation[]>([]);
-  const [activeId, setActiveIdState] = useState<string | null>(() => readStoredConversationId());
+  const [activeId, setActiveIdState] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const mounted = useRef(true);
@@ -87,11 +78,7 @@ export function useAiConversations() {
         return [...localNew, ...body.conversations];
       });
       setError("");
-      setActiveId(current => {
-        const stored = current || readStoredConversationId();
-        if (stored) return stored;
-        return body.conversations[0]?.id ?? null;
-      });
+      setActiveId(null);
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : "Couldn’t load conversations.");
     } finally {

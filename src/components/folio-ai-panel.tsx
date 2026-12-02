@@ -78,6 +78,8 @@ ${AI_ACTION_PLAN_CLOSE}
 
 Rules:
 - Write concise, natural answers. Use Markdown only when it improves readability; prefer short lists over heading-heavy replies and never print Markdown markers literally.
+- When important context is missing, ask a short MCQ clarification instead of guessing. Emit up to four questions in a single [AI_CLARIFY] block before the optional action plan: [AI_CLARIFY]{"questions":[{"id":"deadline","question":"What deadline should this plan use?","options":["Today","Tomorrow","Within 7 days","Within 30 days"],"allowCustom":true}]}[/AI_CLARIFY].
+- Never present a clarification choice as a fact or claim that it came from Folio or the workspace. Continue in the user's own words and only emit workspace actions after a clear enough plan.
 - Before creating a project, read the actual workspace context and avoid duplicate projects or tasks already represented there.
 - For goals with a deadline, brainstorm the concrete work, identify the difficult or high-impact topics, and organize them into an actionable project.
 - Infer a clear project name and use the current date for relative phrases. Set urgent preparation tasks for "today" when the deadline is today or the next day.
@@ -273,6 +275,39 @@ function visibleError(error: unknown): string {
   return message.length > 280 ? `${message.slice(0, 277)}…` : message;
 }
 
+interface ClarificationQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  allowCustom?: boolean;
+}
+
+function extractClarificationQuestions(content: string): ClarificationQuestion[] {
+  const match = content.match(/\[AI_CLARIFY\]([\s\S]*?)\[\/AI_CLARIFY\]/i);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[1]);
+    const raw = Array.isArray(parsed) ? parsed : parsed.questions;
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(0, 4).flatMap((item, index) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const question = typeof record.question === "string" ? record.question.trim().slice(0, 200) : "";
+      const options = Array.isArray(record.options)
+        ? record.options.filter((option): option is string => typeof option === "string").map(option => option.trim()).filter(Boolean).slice(0, 6)
+        : [];
+      if (!question || options.length < 2) return [];
+      return [{ id: typeof record.id === "string" ? record.id : `question-${index + 1}`, question, options, allowCustom: record.allowCustom === true }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function stripClarificationBlock(content: string): string {
+  return content.replace(/\[AI_CLARIFY\][\s\S]*?\[\/AI_CLARIFY\]/gi, "").trim();
+}
+
 function stripActionBlock(content: string): string {
   const start = content.indexOf(AI_ACTION_PLAN_OPEN);
   if (start >= 0) {
@@ -282,11 +317,14 @@ function stripActionBlock(content: string): string {
     const after = content.slice(end + AI_ACTION_PLAN_CLOSE.length).trim();
     return `${before}${after ? `\n\n${after}` : ""}`.trim();
   }
-
   const barePlan = content.search(/\{\s*["']actions["']\s*:/);
   const close = content.indexOf(AI_ACTION_PLAN_CLOSE);
   const protocolStart = barePlan >= 0 ? Math.min(barePlan, close >= 0 ? close : barePlan) : close;
   return protocolStart >= 0 ? content.slice(0, protocolStart).trim() : content;
+}
+
+function stripDisplayBlocks(content: string): string {
+  return stripClarificationBlock(stripActionBlock(content)).trim();
 }
 
 function formatElapsed(seconds: number): string {
@@ -371,6 +409,70 @@ function describeParam(key: string, value: unknown): string {
   }
   if (value && typeof value === "object") return `${key}: ${JSON.stringify(value)}`;
   return `${key}: ${String(value)}`;
+}
+
+function ClarificationCard({ questions, onAnswer }: { questions: ClarificationQuestion[]; onAnswer: (answers: string) => void }) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [custom, setCustom] = useState<Record<string, string>>({});
+
+  function submit() {
+    const lines = questions.flatMap(question => {
+      const answer = answers[question.id] === "__other" ? custom[question.id]?.trim() : answers[question.id];
+      return answer ? [`${question.question}: ${answer}`] : [];
+    });
+    if (lines.length) onAnswer(lines.join("\n"));
+  }
+
+  return (
+    <div className="fa-clarification-card">
+      <div className="fa-clarification-head">
+        <Sparkles size={14} />
+        <div><strong>Help me tailor this plan</strong><small>Choose the closest answer; Folio will use it as more context.</small></div>
+      </div>
+      {questions.map((question, index) => (
+        <fieldset key={question.id} className="fa-clarification-question">
+          <legend>{index + 1}. {question.question}</legend>
+          <div className="fa-clarification-options">
+            {question.options.map(option => (
+              <label key={option}>
+                <input
+                  type="radio"
+                  name={question.id}
+                  checked={answers[question.id] === option}
+                  onChange={() => setAnswers(current => ({ ...current, [question.id]: option }))}
+                />
+                <span>{option}</span>
+              </label>
+            ))}
+            {question.allowCustom && (
+              <label>
+                <input
+                  type="radio"
+                  name={question.id}
+                  checked={answers[question.id] === "__other"}
+                  onChange={() => setAnswers(current => ({ ...current, [question.id]: "__other" }))}
+                />
+                <span>Other</span>
+              </label>
+            )}
+          </div>
+          {question.allowCustom && answers[question.id] === "__other" && (
+            <input
+              className="fa-clarification-custom"
+              value={custom[question.id] ?? ""}
+              onChange={event => setCustom(current => ({ ...current, [question.id]: event.target.value }))}
+              placeholder="Add a little context"
+            />
+          )}
+        </fieldset>
+      ))}
+      <div className="fa-clarification-actions">
+        <button type="button" className="pj-btn is-primary is-sm" disabled={Object.keys(answers).length === 0} onClick={submit}>
+          <Check size={13} />Use these answers
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function ActionPreviewCard({ messageId, actions, status, results, onExecute }: ActionPreviewCardProps) {
@@ -619,6 +721,17 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
       }
     });
   }, [showReaction]);
+
+  useEffect(() => {
+    if (history.loading || history.activeId) return;
+    let cancelled = false;
+    void history.create().then(created => {
+      if (cancelled || !created) return;
+      loadedConversation.current = created.id;
+      activeConversationIdRef.current = created.id;
+    });
+    return () => { cancelled = true; };
+  }, [history.loading, history.activeId, history.create]);
 
   const liveSnapshot = useMemo(() => {
     void runtimeTick;
@@ -1175,7 +1288,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
 
   async function copyMessage(message: AIMessage) {
     try {
-      await navigator.clipboard.writeText(stripActionBlock(message.content));
+      await navigator.clipboard.writeText(stripDisplayBlocks(message.content));
       setCopyId(message.id);
       window.setTimeout(() => setCopyId(null), 1500);
     } catch {
@@ -1538,6 +1651,8 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
             >
               {messages.map(message => {
                 const plan = plans[message.id];
+                const clarificationQuestions =
+                  message.role === "assistant" ? extractClarificationQuestions(message.content) : [];
                 const task =
                   (message.taskId ? tasksById[message.taskId] : undefined) ??
                   (message.generationId
@@ -1571,8 +1686,8 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
                       {message.content ? (
                         <div className={`fa-message-text${message.role === "assistant" ? " is-assistant" : ""}`}>
                           {message.role === "assistant"
-                            ? <FolioAIMarkdown content={stripActionBlock(message.content)} />
-                            : stripActionBlock(message.content)}
+                            ? <FolioAIMarkdown content={stripDisplayBlocks(message.content)} />
+                            : stripDisplayBlocks(message.content)}
                           {(isMsgFailed || isMsgCancelled) && (
                             <span className="fa-partial-badge">
                               Partial output preserved
@@ -1585,6 +1700,16 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
                           <span>{task?.stage || message.stage || "Your assistant is thinking…"}</span>
                         </div>
                       ) : null}
+
+                      {clarificationQuestions.length > 0 && (
+                        <ClarificationCard
+                          questions={clarificationQuestions}
+                          onAnswer={(answers) => {
+                            setDraft("");
+                            void sendMessage(`Here is the context you asked for:\n${answers}`);
+                          }}
+                        />
+                      )}
 
                       {isMsgFailed && task && (
                         <div className="fa-task-error-card" role="alert">

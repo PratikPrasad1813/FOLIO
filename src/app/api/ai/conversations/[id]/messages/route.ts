@@ -68,9 +68,22 @@ function validateMessage(raw: unknown, index: number): IncomingMessage {
 /** Derives a readable title from the first user message. */
 function deriveTitle(messages: { role: string; content: string }[]): string {
   const first = messages.find(message => message.role === "user")?.content ?? "";
-  const clean = first.replace(/\s+/g, " ").trim();
+  const clean = first
+    .replace(/^(?:please\s+|hey\s+|hi\s+|hello\s+)/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!clean) return "New conversation";
-  return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+  const lower = clean.toLowerCase();
+  let title = clean;
+  if (/\b(?:tomorrow|today)\b.*\b(?:test|exam|quiz)\b/i.test(clean)) title = "Test preparation plan";
+  else if (/\b(?:make|build|create|develop)\b.*\b(?:app|application|website|platform|product)\b/i.test(clean)) {
+    const named = clean.match(/\b(?:app|application|website|platform|product)\s+(?:named|called)\s+["'“]?([A-Za-z0-9][A-Za-z0-9 &+-]*?)["'”]?(?=\s+(?:for|with|that|which|on|to|using)\b|[,.]|$)/i);
+    title = named?.[1]?.trim() ? `${named[1].trim()} project plan` : "App build plan";
+  } else if (lower.includes("project") && lower.includes("task")) title = "Project and task plan";
+  else if (lower.includes("task")) title = "Task planning";
+  else if (lower.includes("project")) title = "Project planning";
+  else if (lower.includes("deadline") || lower.includes("due date")) title = "Deadline planning";
+  return title.length > 48 ? `${title.slice(0, 47)}…` : title;
 }
 
 /**
