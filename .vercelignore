@@ -1,5 +1,9 @@
 # The Windows desktop app (Tauri) is built by GitHub Actions, not by Vercel.
-src-tauri/
-desktop/
-.github/
+# Every line starts with "/" so it only matches at the top of the repository.
+# Without the "/", "desktop/" would also match src/lib/desktop and src/components/desktop,
+# which the website needs, and the Vercel build would fail with "Module not found".
+# scripts/check-vercelignore.mjs (run by the release check) fails if a line ever hides site code.
+/src-tauri/
+/desktop/
+/.github/
 *.zip

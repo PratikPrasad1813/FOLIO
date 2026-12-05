@@ -89,6 +89,7 @@ To point new desktop builds at Vercel, add a GitHub Actions **variable** `NEXT_P
 
 ## If something goes wrong
 
+- **"Module not found: Can't resolve '@/lib/desktop/…'".** The upload is missing site code. `.vercelignore` must only list top-level folders, each starting with `/` (`/src-tauri/`, `/desktop/`, `/.github/`). A line like `desktop/` also hides `src/lib/desktop`. Run `node scripts/check-vercelignore.mjs` to check.
 - **The build fails on `vercel.json`.** Services is a beta feature on Vercel. Make sure it is available on your plan, and that the `services` key was not changed. As a fallback you can delete the `services` and `rewrites` keys: a plain Next.js project in the repository root deploys without them.
 - **"Database is unavailable".** Check `DATABASE_URL` and that the database allows connections from Vercel.
 - **Saved AI keys stop working after the move.** `FOLIO_ENCRYPTION_KEY` is different from the one that locked them. Put the old value back, or ask people to save their keys again.

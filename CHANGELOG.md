@@ -3,6 +3,14 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.11 — 2026-12-05
+
+### Fixed
+- **Vercel build failed with "Module not found: Can't resolve '@/lib/desktop/desktop-workspace'".** The `.vercelignore` added in V1.10 listed `desktop/`, which Vercel also applied to `src/lib/desktop/` and `src/components/desktop/` (and the desktop sign-in routes under `src/app/api/auth/desktop/`), so those files were never uploaded. Every line now starts with `/` and only matches at the top of the repository.
+
+### Added
+- **`scripts/check-vercelignore.mjs`**, run by the release check, fails with a plain message if `.vercelignore` ever hides a file the website needs.
+
 ## V1.10 — 2026-12-04
 
 ### Changed: Folio AI plans like a project manager
