@@ -1,0 +1,35 @@
+name: Folio reminders
+
+# Wakes the deployed Folio server every 10 minutes so due reminders are created even
+# when nobody has Folio open. It works with any host (Vercel, Render, your own server).
+#
+# To turn it on, add in GitHub: Settings → Secrets and variables → Actions
+#   • Variable  FOLIO_APP_URL      e.g. https://your-folio.vercel.app
+#   • Secret    FOLIO_CRON_SECRET  the same value as FOLIO_CRON_SECRET on the server
+# Until both exist this workflow does nothing (and does not fail).
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  process:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ask Folio to process due reminders
+        env:
+          APP_URL: ${{ vars.FOLIO_APP_URL }}
+          CRON_SECRET: ${{ secrets.FOLIO_CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "FOLIO_APP_URL and FOLIO_CRON_SECRET are not set, so there is nothing to do."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 120 \
+            -X POST "${APP_URL%/}/api/notifications/process" \
+            -H "x-folio-cron-secret: ${CRON_SECRET}"
+          echo

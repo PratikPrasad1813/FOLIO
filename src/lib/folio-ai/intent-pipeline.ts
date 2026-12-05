@@ -1,30 +1,44 @@
+/**
+ * Reading what Folio AI writes.
+ *
+ * A reply from the model is normal text, and it may end with one of two "blocks":
+ *
+ *   [AI_ACTION_PLAN]{"actions":[…]}[/AI_ACTION_PLAN]     changes Folio (shown as a plan to approve)
+ *   [AI_QUESTIONS]{"questions":[…]}[/AI_QUESTIONS]       asks the person to choose (shown as buttons)
+ *
+ * Models are not perfect at writing JSON, so this file reads it carefully: strict JSON first, then a
+ * small repair step that fixes the usual slips (comments, trailing commas, single quotes, raw line
+ * breaks inside text). It never throws: a reply with nothing usable is just a normal answer, and a
+ * block that is present but unusable is reported as a `problem` so the server can ask the model to
+ * fix it (see reply-repair in the generate route).
+ *
+ * This file is shared by the browser and the server. It must not import anything that imports it back.
+ */
 import {
-  ACTION_BY_ID,
   ActionValidationError,
   AI_ACTION_PLAN_CLOSE,
   AI_ACTION_PLAN_OPEN,
   validateActionPlan,
 } from "./actions";
-import { dateKey, type Color, type Priority, type ProjectStatus, type TaskPriority } from "../types";
 
-export interface WorkspaceSummaryContext {
-  projects?: { id: string; name: string; status?: string; category?: string; priority?: string; dueDate?: string | null; description?: string }[];
-  tasks?: { id: string; title: string; projectId?: string | null; status?: string; priority?: string; dueDate?: string | null; milestoneId?: string | null; description?: string }[];
-  ideas?: { id: string; title: string; category?: string; status?: string }[];
-  milestones?: { id: string; title: string; projectId: string; dueDate?: string | null; completed?: boolean }[];
-  subtasks?: { id: string; title: string; taskId: string; completed?: boolean }[];
+export const AI_QUESTIONS_OPEN = "[AI_QUESTIONS]";
+export const AI_QUESTIONS_CLOSE = "[/AI_QUESTIONS]";
+
+export type PlanAction = { id: string; params: Record<string, unknown> };
+
+export interface AIQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  /** True when the person may pick more than one answer. */
+  multiple: boolean;
 }
 
-export interface IntentParseResult {
-  actions: { id: string; params: Record<string, unknown> }[];
-  rationale?: string;
-  clarification?: string;
-  source: "model_plan" | "intent_parser" | "clarification";
-}
+export const MAX_QUESTIONS = 4;
+export const MIN_OPTIONS = 2;
+export const MAX_OPTIONS = 8;
 
-/**
- * Normalizes user- or model-generated action IDs to canonical Folio action IDs.
- */
+/** Names a model might use for an action, mapped to the real one. */
 export function normalizeActionId(raw: string): string {
   const clean = raw.trim().toLowerCase().replace(/[- ]/g, "_");
   const ALIASES: Record<string, string> = {
@@ -32,20 +46,6 @@ export function normalizeActionId(raw: string): string {
     new_project: "create_project",
     createproject: "create_project",
     create_projects: "create_project",
-    add_milestone: "create_milestone",
-    new_milestone: "create_milestone",
-    createmilestone: "create_milestone",
-    edit_milestone: "update_milestone",
-    updatemilestone: "update_milestone",
-    remove_milestone: "delete_milestone",
-    deletemilestone: "delete_milestone",
-    add_subtask: "create_subtask",
-    new_subtask: "create_subtask",
-    createsubtask: "create_subtask",
-    edit_subtask: "update_subtask",
-    updatesubtask: "update_subtask",
-    remove_subtask: "delete_subtask",
-    deletesubtask: "delete_subtask",
 
     add_task: "create_task",
     new_task: "create_task",
@@ -60,6 +60,8 @@ export function normalizeActionId(raw: string): string {
     edit_task: "update_task",
     updatetask: "update_task",
     modify_task: "update_task",
+    edit_tasks: "update_tasks",
+    bulk_update_tasks: "update_tasks",
 
     finish_task: "complete_task",
     completetask: "complete_task",
@@ -75,6 +77,26 @@ export function normalizeActionId(raw: string): string {
 
     deletetasks: "delete_tasks",
     remove_tasks: "delete_tasks",
+
+    add_milestone: "create_milestone",
+    new_milestone: "create_milestone",
+    createmilestone: "create_milestone",
+    add_milestones: "create_milestones",
+    new_milestones: "create_milestones",
+    createmilestones: "create_milestones",
+    edit_milestone: "update_milestone",
+    modify_milestone: "update_milestone",
+    finish_milestone: "complete_milestone",
+    reach_milestone: "complete_milestone",
+    remove_milestone: "delete_milestone",
+
+    add_subtask: "create_subtasks",
+    add_subtasks: "create_subtasks",
+    create_subtask: "create_subtasks",
+    new_subtask: "create_subtasks",
+    edit_subtask: "update_subtask",
+    complete_subtask: "update_subtask",
+    remove_subtask: "delete_subtask",
 
     add_idea: "create_idea",
     createidea: "create_idea",
@@ -107,658 +129,330 @@ export function normalizeActionId(raw: string): string {
   return ALIASES[clean] || clean;
 }
 
+/* ------------------------------------------------------------------ */
+/* Reading JSON the way a model writes it                              */
+/* ------------------------------------------------------------------ */
+
 /**
- * Robustly sanitizes and repairs common malformed JSON generated by language models:
- * - strips markdown code blocks (```json ... ```)
- * - removes trailing commas before } and ]
- * - turns single quotes around keys/values into double quotes
- * - handles unclosed brackets or trailing ellipses
+ * Fixes the usual slips in model-written JSON without touching text inside strings:
+ * comments, trailing commas, single-quoted or curly-quoted strings, unquoted keys,
+ * Python-style True/False/None, and raw line breaks inside a string.
  */
-export function sanitizeModelJson(raw: string): string {
-  let text = raw.trim();
-  // Strip markdown code fences
-  text = text.replace(/```(?:json)?\s*([\s\S]*?)\s*```/gi, "$1").trim();
-  // Strip opening/closing markers if present inside
-  text = text.replace(/\[\/?AI_ACTION_PLAN\]/gi, "").trim();
+export function repairJson(raw: string): string {
+  const text = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .replace(/\[\/?(?:AI_ACTION_PLAN|AI_QUESTIONS)\]/gi, "");
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  const isSpace = (c: string) => c === " " || c === "\n" || c === "\r" || c === "\t";
+  const lastSignificant = () => {
+    for (let k = out.length - 1; k >= 0; k--) if (!isSpace(out[k])) return out[k];
+    return "";
+  };
+  const readString = (quote: string, closers: string[]) => {
+    // i is just after the opening quote. Always writes a double-quoted JSON string.
+    let value = "";
+    while (i < n) {
+      const c = text[i];
+      if (c === "\\") {
+        const next = text[i + 1] ?? "";
+        if (next === "'") value += "'";
+        else value += c + next;
+        i += 2;
+        continue;
+      }
+      if (closers.includes(c)) { i++; break; }
+      if (c === "\n") value += "\\n";
+      else if (c === "\r") { /* dropped */ }
+      else if (c === "\t") value += "\\t";
+      else if (c === '"' && quote !== '"') value += '\\"';
+      else value += c;
+      i++;
+    }
+    return `"${value}"`;
+  };
+  while (i < n) {
+    const c = text[i];
+    if (c === '"') { i++; out += readString('"', ['"']); continue; }
+    if (c === "'") { i++; out += readString("'", ["'"]); continue; }
+    if (c === "“" || c === "”") { i++; out += readString("“", ["”", "“"]); continue; }
+    if (c === "/" && text[i + 1] === "/") { while (i < n && text[i] !== "\n") i++; continue; }
+    if (c === "/" && text[i + 1] === "*") { i += 2; while (i < n && !(text[i] === "*" && text[i + 1] === "/")) i++; i += 2; continue; }
+    if (c === ",") {
+      let k = i + 1;
+      while (k < n && isSpace(text[k])) k++;
+      if (text[k] === "}" || text[k] === "]") { i++; continue; }
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let k = i;
+      while (k < n && /[A-Za-z0-9_$-]/.test(text[k])) k++;
+      const word = text.slice(i, k);
+      let after = k;
+      while (after < n && isSpace(text[after])) after++;
+      const prev = lastSignificant();
+      if (text[after] === ":" && (prev === "{" || prev === ",")) out += `"${word}"`;
+      else if (word === "True") out += "true";
+      else if (word === "False") out += "false";
+      else if (word === "None") out += "null";
+      else out += word;
+      i = k;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out.trim();
+}
 
-  // Remove JS/C-style comments
-  text = text.replace(/\/\/[^\n]*/g, "");
-  text = text.replace(/\/\*[\s\S]*?\*\//g, "");
+/** JSON.parse, falling back to repairJson. Throws when neither works. */
+export function parseModelJson(raw: string): unknown {
+  const text = raw.trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(repairJson(text));
+  }
+}
 
-  // Remove trailing commas in objects and arrays
-  text = text.replace(/,\s*([}\]])/g, "$1");
+/** The end of the JSON value that starts at `start` ("{" or "["), or -1 when it is never closed. Strings are respected. */
+function balancedEnd(text: string, start: number): number {
+  const open = text[start];
+  const close = open === "{" ? "}" : "]";
+  let depth = 0;
+  let inString: string | null = null;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") { i++; continue; }
+      if (c === inString) inString = null;
+      continue;
+    }
+    if (c === '"') { inString = c; continue; }
+    if (c === open) depth++;
+    else if (c === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
 
-  // Fix single quotes for JSON keys and string values
-  text = text.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_match, group: string) => {
-    return `"${group.replace(/"/g, '\\"')}"`;
+interface Block { start: number; end: number; raw: string; tagged: boolean }
+
+/** Finds the text of a block between its tags; an unclosed block runs to the end of the reply. */
+function findTagged(content: string, open: string, close: string): Block | null {
+  const start = content.indexOf(open);
+  if (start < 0) return null;
+  const closeAt = content.lastIndexOf(close);
+  const end = closeAt > start ? closeAt + close.length : content.length;
+  const raw = content.slice(start + open.length, closeAt > start ? closeAt : content.length);
+  return { start, end, raw, tagged: true };
+}
+
+/** Candidate plan JSON: tagged block first, then a ```json fence, then a bare {"actions": …} object, then a bare array. */
+function planCandidates(content: string): Block[] {
+  const found: Block[] = [];
+  const tagged = findTagged(content, AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE);
+  if (tagged) found.push(tagged);
+  const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
+  for (let m = fence.exec(content); m; m = fence.exec(content)) {
+    if (/"actions"|'actions'|\bactions\s*:/.test(m[1])) found.push({ start: m.index, end: m.index + m[0].length, raw: m[1], tagged: false });
+  }
+  const bare = /\{\s*["']?actions["']?\s*:/.exec(content);
+  if (bare) {
+    const end = balancedEnd(content, bare.index);
+    found.push({ start: bare.index, end: end < 0 ? content.length : end, raw: content.slice(bare.index, end < 0 ? content.length : end), tagged: false });
+  }
+  const array = /\[\s*\{\s*["']?id["']?\s*:\s*["'][a-z_]+["']/i.exec(content);
+  if (array && !tagged) {
+    const end = balancedEnd(content, array.index);
+    if (end > 0) found.push({ start: array.index, end, raw: content.slice(array.index, end), tagged: false });
+  }
+  return found;
+}
+
+function actionList(parsed: unknown): unknown[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === "object") {
+    const record = parsed as Record<string, unknown>;
+    if (Array.isArray(record.actions)) return record.actions;
+    if (record.plan && typeof record.plan === "object" && Array.isArray((record.plan as Record<string, unknown>).actions)) return (record.plan as Record<string, unknown>).actions as unknown[];
+  }
+  return null;
+}
+
+function readPlanBlock(raw: string): { plan: PlanAction[] } | { problem: string } {
+  let parsed: unknown;
+  try {
+    parsed = parseModelJson(raw);
+  } catch {
+    return { problem: "The action plan is not valid JSON. It may have been cut off before the end; if so, write a shorter plan (fewer words in descriptions, and use create_tasks / create_milestones to group steps)." };
+  }
+  const list = actionList(parsed);
+  if (!list || list.length === 0) return { problem: "The action plan has no \"actions\" list." };
+  const normalised = list.map(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item) || typeof (item as Record<string, unknown>).id !== "string") return item;
+    const record = item as Record<string, unknown>;
+    const id = normalizeActionId(record.id as string);
+    const params = record.params && typeof record.params === "object" && !Array.isArray(record.params) ? { ...(record.params as Record<string, unknown>) } : {};
+    if ((id === "create_project" || id === "update_project") && params.name === undefined) {
+      const alias = params.title ?? params.projectName;
+      if (typeof alias === "string") params.name = alias;
+    }
+    return { ...record, id, params };
   });
-
-  return text;
+  try {
+    return { plan: validateActionPlan(normalised) };
+  } catch (error) {
+    if (error instanceof ActionValidationError) return { problem: error.message };
+    return { problem: "The action plan could not be checked." };
+  }
 }
 
-/** Extract an action plan from an assistant reply, if present. */
-export function extractActionPlan(content: string): { id: string; params: Record<string, unknown> }[] | null {
+/* ------------------------------------------------------------------ */
+/* Questions with choices                                              */
+/* ------------------------------------------------------------------ */
+
+function readQuestionBlock(raw: string): { questions: AIQuestion[] } | { problem: string } {
+  let parsed: unknown;
   try {
-    return repairAndExtractActionPlan(content);
+    parsed = parseModelJson(raw);
   } catch {
-    // Reading a reply must never be what stops a chat: no plan found is a normal answer.
-    return null;
+    return { problem: "The questions block is not valid JSON." };
   }
-}
-
-/**
- * Multi-strategy action plan extractor.
- * Tries explicit tags, balanced braces, markdown blocks, and bare JSON,
- * returning validated actions or null if no valid plan can be extracted.
- */
-export function repairAndExtractActionPlan(content: string): { id: string; params: Record<string, unknown> }[] | null {
-  if (!content || typeof content !== "string") return null;
-
-  // Strategy 1: Explicit [AI_ACTION_PLAN] tags
-  const startTag = content.indexOf(AI_ACTION_PLAN_OPEN);
-  if (startTag >= 0) {
-    const endTag = content.lastIndexOf(AI_ACTION_PLAN_CLOSE);
-    let raw = "";
-    if (endTag > startTag) {
-      raw = content.slice(startTag + AI_ACTION_PLAN_OPEN.length, endTag);
-    } else {
-      // Model forgot closing tag or generation stopped early: extract from open tag to balanced brace
-      raw = content.slice(startTag + AI_ACTION_PLAN_OPEN.length);
-      const firstBrace = raw.indexOf("{");
-      if (firstBrace >= 0) {
-        let depth = 0;
-        let lastPos = -1;
-        for (let i = firstBrace; i < raw.length; i++) {
-          if (raw[i] === "{") depth++;
-          else if (raw[i] === "}") {
-            depth--;
-            if (depth === 0) {
-              lastPos = i + 1;
-              break;
-            }
-          }
-        }
-        if (lastPos > firstBrace) {
-          raw = raw.slice(firstBrace, lastPos);
-        }
-      }
-    }
-
-    const plan = parseAndValidatePlanJson(raw);
-    if (plan) return plan;
-  }
-
-  // Strategy 2: Markdown code block with JSON containing actions
-  const codeBlockMatch = content.match(/```(?:json)?\s*(\{[\s\S]*?"actions"[\s\S]*?\})\s*```/i);
-  if (codeBlockMatch) {
-    const plan = parseAndValidatePlanJson(codeBlockMatch[1]);
-    if (plan) return plan;
-  }
-
-  // Strategy 3: Bare JSON object with "actions" array
-  const bareJsonMatch = content.match(/\{[\s\r\n]*"actions"\s*:[\s\S]*?\][\s\r\n]*\}/);
-  if (bareJsonMatch) {
-    const plan = parseAndValidatePlanJson(bareJsonMatch[0]);
-    if (plan) return plan;
-  }
-
-  // Strategy 4: Direct array of actions: [{"id": ...}]
-  const arrayMatch = content.match(/\[\s*\{[\s\S]*?"id"[\s\S]*?\}\s*\]/);
-  if (arrayMatch) {
-    const plan = parseAndValidatePlanJson(arrayMatch[0]);
-    if (plan) return plan;
-  }
-
-  return null;
-}
-
-function parseAndValidatePlanJson(raw: string): { id: string; params: Record<string, unknown> }[] | null {
-  const sanitized = sanitizeModelJson(raw);
-  try {
-    const parsed: unknown = JSON.parse(sanitized);
-    let actionList: unknown[] = [];
-    if (Array.isArray(parsed)) {
-      actionList = parsed;
-    } else if (parsed && typeof parsed === "object") {
-      const obj = parsed as Record<string, unknown>;
-      if (Array.isArray(obj.actions)) {
-        actionList = obj.actions;
-      } else if (obj.plan && typeof obj.plan === "object" && Array.isArray((obj.plan as Record<string, unknown>).actions)) {
-        actionList = (obj.plan as Record<string, unknown>).actions as unknown[];
-      }
-    }
-
-    if (!actionList.length) return null;
-
-    // Normalize IDs before validation
-    const normalizedList = actionList.map(item => {
-      if (!item || typeof item !== "object" || typeof (item as Record<string, unknown>).id !== "string") {
-        return item;
-      }
-
-      const record = item as Record<string, unknown>;
-      const id = normalizeActionId(record.id as string);
-      const params = record.params && typeof record.params === "object" && !Array.isArray(record.params)
-        ? { ...(record.params as Record<string, unknown>) }
-        : record.params;
-      if (
-        (id === "create_project" || id === "update_project") &&
-        params &&
-        typeof params === "object" &&
-        !Array.isArray(params)
-      ) {
-        const projectParams = params as Record<string, unknown>;
-        if (projectParams.name === undefined) {
-          const alias = projectParams.title ?? projectParams.projectName;
-          if (typeof alias === "string") projectParams.name = alias;
-        }
-      }
-      return { ...record, id, params };
+  const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).questions : null;
+  if (!Array.isArray(list) || list.length === 0) return { problem: "The questions block has no \"questions\" list." };
+  if (list.length > MAX_QUESTIONS) return { problem: `Ask at most ${MAX_QUESTIONS} questions at a time.` };
+  const questions: AIQuestion[] = [];
+  for (let index = 0; index < list.length; index++) {
+    const entry = list[index];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { problem: `Question ${index + 1} is not an object.` };
+    const record = entry as Record<string, unknown>;
+    const question = typeof record.question === "string" ? record.question.replace(/\s+/g, " ").trim() : "";
+    if (question.length < 3) return { problem: `Question ${index + 1} has no question text.` };
+    const rawOptions = Array.isArray(record.options) ? record.options : [];
+    const options = [...new Set(rawOptions
+      .map(option => (typeof option === "string" ? option : option && typeof option === "object" && typeof (option as Record<string, unknown>).label === "string" ? (option as Record<string, string>).label : ""))
+      .map(option => option.replace(/\s+/g, " ").trim().slice(0, 120))
+      .filter(Boolean))];
+    if (options.length < MIN_OPTIONS) return { problem: `Question ${index + 1} needs at least ${MIN_OPTIONS} different answer options.` };
+    questions.push({
+      id: typeof record.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(record.id) ? record.id : `q${index + 1}`,
+      question: question.slice(0, 300),
+      options: options.slice(0, MAX_OPTIONS),
+      multiple: record.multiple === true,
     });
+  }
+  return { questions };
+}
 
-    return validateActionPlan(normalizedList);
+/* ------------------------------------------------------------------ */
+/* One reading of a whole reply                                        */
+/* ------------------------------------------------------------------ */
+
+export interface ReplyAnalysis {
+  /** The validated plan, or null. Never set when questions are asked: answers come first. */
+  plan: PlanAction[] | null;
+  questions: AIQuestion[] | null;
+  /** Set when a plan or questions block is in the reply but cannot be used. Plain English, written for the model. */
+  problem: string | null;
+}
+
+export function analyseReply(content: string): ReplyAnalysis {
+  const empty: ReplyAnalysis = { plan: null, questions: null, problem: null };
+  if (!content || typeof content !== "string") return empty;
+  try {
+    const questionBlock = findTagged(content, AI_QUESTIONS_OPEN, AI_QUESTIONS_CLOSE);
+    if (questionBlock) {
+      const read = readQuestionBlock(questionBlock.raw);
+      return "questions" in read ? { plan: null, questions: read.questions, problem: null } : { ...empty, problem: read.problem };
+    }
+    const candidates = planCandidates(content);
+    let problem: string | null = null;
+    for (const candidate of candidates) {
+      const read = readPlanBlock(candidate.raw);
+      if ("plan" in read) return { plan: read.plan, questions: null, problem: null };
+      problem ??= read.problem;
+    }
+    // A bare fence or object only counts as an attempt at a plan when it really looked like one.
+    return { ...empty, problem: candidates.length ? problem : null };
   } catch {
-    return null;
+    // Reading a reply must never be what stops a chat: nothing usable is a normal answer.
+    return empty;
   }
 }
 
-/**
- * Natural language intent parser for explicit workspace requests.
- * Runs when the model produced a conversational reply without an action plan,
- * resolving references against the user's real workspace context.
- */
-export function parseNaturalLanguageIntent(
-  userPrompt: string,
-  context?: WorkspaceSummaryContext,
-): IntentParseResult | null {
-  const text = userPrompt.trim();
-  const lower = text.toLowerCase();
+/** Extract an action plan from an assistant reply, if a valid one is present. */
+export function extractActionPlan(content: string): PlanAction[] | null {
+  return analyseReply(content).plan;
+}
 
-  // Check if intent is to add tasks to an existing project before checking new project creation
-  const isAddTasksToExisting =
-    /\b(create|add|make|insert)\b.*\b(?:task|tasks)\b.*\b(?:in|to)\b.*(?:\bproject\b)/i.test(lower) ||
-    /\b(?:in|to)\s+(?:my\s+)?existing\s+project\b/i.test(lower);
+/** Same as extractActionPlan (kept under its older name). */
+export function repairAndExtractActionPlan(content: string): PlanAction[] | null {
+  return extractActionPlan(content);
+}
 
-  // 1. Create project (with or without tasks)
-  // e.g., "Create a project called Website Redesign with five tasks, assign appropriate priorities, and give the project a description."
-  // e.g., "Create a project called Website Redesign."
-  // e.g., "Create a project with five tasks."
-  const isCreateProject =
-    !isAddTasksToExisting &&
-    (/\b(create|start|make|set up|add|new)\b.*\bproject\b/i.test(lower) ||
-      /\b(making|building|creating|developing)\b.*\b(app|application|website|platform|product)\b/i.test(lower)) &&
-    !/\b(convert|turn)\b/i.test(lower);
+export function extractQuestions(content: string): AIQuestion[] | null {
+  return analyseReply(content).questions;
+}
 
-  if (isCreateProject) {
-    // Extract project name
-    let projectName = "";
-    const nameMatch =
-      text.match(/(?:called|named|titled)\s+["'“]?([^"'”\n,.]+?)["'”]?\s*(?:with|\.|\,|$)/i) ??
-      text.match(/project\s+["'“]([^"'”\n]+?)["'”]/i) ??
-      text.match(/(?:create|start|make|add|new)\s+(?:a\s+)?project\s+([A-Z][A-Za-z0-9\s-]+?)(?:\s+with|\.|\,|$)/);
-
-    if (nameMatch) {
-      projectName = nameMatch[1].trim();
-    } else {
-      // Look for a fallback title
-      const simpleMatch = text.match(/project\s+([^,.\n]+)/i);
-      if (simpleMatch && !/\b(with|\d+|tasks)\b/i.test(simpleMatch[1])) {
-        projectName = simpleMatch[1].trim();
-      }
-    }
-
-    if (!projectName || /\b(with|five|three|tasks)\b/i.test(projectName)) {
-      const subjectMatch = text.match(/\b(mathematics|maths|math|science|physics|chemistry|biology|history|geography|literature|english|computer science|coding|programming)\b/i);
-      const subject = subjectMatch?.[1]?.trim();
-      const deadlineKind = /\b(test|exam|quiz|assessment|deadline|due)\b/i.test(text);
-      if (deadlineKind) {
-        projectName = subject
-          ? `${subject.replace(/\b\w/g, (letter) => letter.toUpperCase())} ${/\bexam\b/i.test(text) ? "Exam" : "Test"} Prep`
-          : "Test Prep";
-      } else {
-        projectName = subject
-          ? `${subject.replace(/\b\w/g, (letter) => letter.toUpperCase())} Project`
-          : "New Project";
-      }
-    }
-
-    // Extract description
-    let description = "";
-    const descMatch =
-      text.match(/(?:description|details|notes)[:\s]+["'“]?([^"'”\n]+)["'”]?/i) ??
-      text.match(/give (?:it|the project) a description\s*(?:of\s*)?["'“]?([^"'”\n]+)["'”]?/i);
-    if (descMatch) {
-      description = descMatch[1].trim();
-    } else if (/description/i.test(lower)) {
-      description = `Workspace project for ${projectName}.`;
-    }
-
-    // Extract priority
-    let priority: Priority = "Medium";
-    if (/\b(urgent|highest priority)\b/i.test(lower)) priority = "High";
-    else if (/\bhigh priority\b|\bpriority\s*:\s*high\b/i.test(lower)) priority = "High";
-    else if (/\blow priority\b|\bpriority\s*:\s*low\b/i.test(lower)) priority = "Low";
-
-    // Extract due date
-    const addDays = (days: number) => {
-      const date = new Date(`${dateKey()}T12:00:00`);
-      date.setDate(date.getDate() + days);
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    };
-    let dueDate: string | null = /\btomorrow\b/i.test(text)
-      ? addDays(1)
-      : /\btoday\b/i.test(text)
-        ? dateKey()
-        : /\b(?:test|exam|quiz)\b/i.test(text)
-          ? addDays(1)
-          : null;
-    const dateMatch = text.match(/\b(due\s*(?:date\s*)?(?:on\s*|by\s*|:\s*)?)(\d{4}-\d{2}-\d{2})\b/i);
-    if (dateMatch) {
-      dueDate = dateMatch[2];
-    }
-
-    // Extract tasks
-    const tasks: { title: string; priority: TaskPriority; dueDate?: string | null; description?: string }[] = [];
-    const milestones: { title: string; dueDate: string | null; description: string }[] = [];
-    const taskCountWordMatch = text.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+tasks\b/i);
-    let taskCount = 0;
-    if (taskCountWordMatch) {
-      const wordMap: Record<string, number> = {
-        one: 1, two: 2, three: 3, four: 4, five: 5,
-        six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-      };
-      taskCount = wordMap[taskCountWordMatch[1].toLowerCase()] ?? parseInt(taskCountWordMatch[1], 10);
-    }
-
-    // Check for enumerated tasks (e.g. 1. Design brief 2. Wireframes 3. Prototypes)
-    const enumTasks = Array.from(text.matchAll(/(?:^|\n|\d+[\.)]|\-)\s*["'“]?([A-Z][^,\n\.\d]+?)["'”]?\s*(?=\d+[\.)]|\-|\n|$)/g))
-      .map(m => m[1].trim())
-      .filter(t => t.length > 2 && !/^(create|project|task|tasks|with|assign|give)/i.test(t));
-
-    if (enumTasks.length >= 2) {
-      const prioritiesList: TaskPriority[] = ["High", "Medium", "Medium", "Low", "None"];
-      for (let i = 0; i < enumTasks.length; i++) {
-        tasks.push({
-          title: enumTasks[i],
-          priority: prioritiesList[i % prioritiesList.length],
-          dueDate,
-        });
-      }
-    } else if (/\b(app|application|website|software|platform|product|mobile app|web app)\b/i.test(text)) {
-      const appNameMatch =
-        text.match(/\b(?:app|application|website|platform|product)\s+(?:named|called)\s+["'“]?([A-Za-z0-9][A-Za-z0-9 &+-]*?)["'”]?(?=\s+(?:on|for|with|to|using|that|which)\b|[,.]|$)/i) ??
-        text.match(/\b(?:making|building|creating|developing)\s+(?:an?\s+)?(?:app|application|website|platform|product)\s+(?:named|called)\s+["'“]?([A-Za-z0-9][A-Za-z0-9 &+-]*?)["'”]?(?=\s+(?:on|for|with|to|using|that|which)\b|[,.]|$)/i);
-      if (appNameMatch) projectName = appNameMatch[1].trim();
-      if (!dueDate) dueDate = addDays(14);
-
-      const buildStages = [
-        { title: "Research scope and requirements", priority: "High" as TaskPriority, offset: 1, milestone: "Discovery" },
-        { title: "Define the product structure and user flow", priority: "High" as TaskPriority, offset: 3, milestone: "Planning" },
-        { title: "Create the interface and design system", priority: "High" as TaskPriority, offset: 5, milestone: "Design" },
-        { title: "Build the core application features", priority: "Urgent" as TaskPriority, offset: 9, milestone: "Development" },
-        { title: "Add data storage and integrations", priority: "High" as TaskPriority, offset: 11, milestone: "Development" },
-        { title: "Test workflows and fix defects", priority: "Urgent" as TaskPriority, offset: 13, milestone: "Quality" },
-        { title: "Review, document and prepare the release", priority: "Medium" as TaskPriority, offset: 14, milestone: "Launch" },
-      ];
-      buildStages.forEach((stage) => {
-        tasks.push({
-          title: stage.title,
-          description: `Break this work into focused steps, record decisions, and keep ${projectName} accurate and executable.`,
-          priority: stage.priority,
-          dueDate: addDays(Math.min(stage.offset, 14)),
-        });
-        if (!milestones.some((milestone) => milestone.title === stage.milestone)) {
-          milestones.push({
-            title: stage.milestone,
-            description: `${stage.milestone} checkpoint for ${projectName}.`,
-            dueDate: addDays(Math.min(stage.offset, 14)),
-          });
-        }
-      });
-    } else {
-      const topicSection = text.match(/(?:topics?|cover(?:ing)?|about|include(?:s|ing)?|on)\s*[:\-]?\s*(.+)$/i)?.[1] ?? "";
-      const candidates = topicSection
-        .replace(/\b(?:and|also|plus)\b/g, ",")
-        .split(/[,;\n]+/)
-        .map((topic) => topic.replace(/^\s*(?:is|are|:|-)\s*/, "").replace(/[.!?]+$/, "").trim())
-        .filter((topic) => topic.length > 1)
-        .filter((topic) => !/^(tomorrow|today|make|create|add|tasks?|project)\b/i.test(topic))
-        .slice(0, 10);
-
-      if (candidates.length) {
-        candidates.forEach((topic, index) => {
-          tasks.push({
-            title: `Master ${topic}`,
-            description: `Identify the key formulas, methods, worked examples, and weak points for ${topic}.`,
-            priority: index < 2 ? "Urgent" : index < 5 ? "High" : "Medium",
-            dueDate,
-          });
-        });
-      } else if (taskCount > 0) {
-        for (let i = 0; i < Math.min(taskCount, 10); i++) {
-          tasks.push({
-            title: i === 0 ? `Review the hardest ${projectName} topics` : i === 1 ? "Practice exam-style questions" : i === 2 ? "Correct mistakes and review weak areas" : `Prepare review step ${i + 1}`,
-            priority: i < 2 ? "Urgent" : i < 5 ? "High" : "Medium",
-            dueDate,
-          });
-        }
-      }
-    }
-
-    const actions: { id: string; params: Record<string, unknown> }[] = [
-      {
-        id: "create_project",
-        params: {
-          name: projectName,
-          description,
-          priority,
-          dueDate,
-        },
-      },
-    ];
-
-    if (milestones.length > 0) {
-      milestones.forEach((milestone) => {
-        actions.push({
-          id: "create_milestone",
-          params: {
-            projectId: "$project.id",
-            title: milestone.title,
-            description: milestone.description,
-            dueDate: milestone.dueDate,
-          },
-        });
-      });
-    }
-
-    if (tasks.length > 0) {
-      actions.push({
-        id: "create_tasks",
-        params: {
-          tasks: tasks.map(t => ({
-            title: t.title,
-            priority: t.priority,
-            dueDate: t.dueDate ?? null,
-            projectId: "$project.id",
-          })),
-        },
-      });
-    }
-
-    return {
-      actions,
-      rationale: tasks.length
-        ? `Creates project “${projectName}” and ${tasks.length} associated tasks.`
-        : `Creates project “${projectName}”.`,
-      source: "intent_parser",
-    };
+/** The reply as the person should read it: without the plan or questions blocks. */
+export function stripProtocolBlocks(content: string): string {
+  let text = content;
+  const questionBlock = findTagged(text, AI_QUESTIONS_OPEN, AI_QUESTIONS_CLOSE);
+  if (questionBlock) text = `${text.slice(0, questionBlock.start)}${text.slice(questionBlock.end)}`;
+  const planTagged = findTagged(text, AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE);
+  if (planTagged) text = `${text.slice(0, planTagged.start)}${text.slice(planTagged.end)}`;
+  // A stray closing tag from a block whose opening tag was lost.
+  for (const tag of [AI_ACTION_PLAN_CLOSE, AI_QUESTIONS_CLOSE]) {
+    const at = text.indexOf(tag);
+    if (at >= 0) text = text.slice(0, at);
   }
-
-  // 2. Add tasks to an EXISTING project
-  // e.g., "Create three tasks in my existing project Website Redesign"
-  // e.g., "Add 3 tasks to project Website Redesign"
-  const isAddTasksToProject =
-    /\b(create|add|make|insert)\b.*\b(?:task|tasks)\b.*\b(?:in|to)\b.*(?:\bproject\b)/i.test(lower);
-
-  if (isAddTasksToProject || isAddTasksToExisting) {
-    const projectWordMatch =
-      text.match(/(?:(?:my\s+)?existing\s+project|project)\s+["'“]?([A-Za-z0-9\s-]+?)["'”]?\s*(?:\.|\,|$)/i) ??
-      text.match(/(?:in|to)\s+(?:project\s+)?["'“]?([A-Za-z0-9\s-]+?)["'”]?\s*(?:\.|\,|$)/i);
-    const targetProjectName = projectWordMatch ? projectWordMatch[1].trim().replace(/^my\s+/i, "") : "";
-
-    const matchedProject = context?.projects?.find(p =>
-      text.toLowerCase().includes(p.name.toLowerCase()) ||
-      (targetProjectName && (p.name.toLowerCase() === targetProjectName.toLowerCase() || p.name.toLowerCase().includes(targetProjectName.toLowerCase()) || targetProjectName.toLowerCase().includes(p.name.toLowerCase()))),
-    );
-
-    if (!matchedProject) {
-      return {
-        actions: [],
-        clarification: targetProjectName
-          ? `I couldn't find an existing project matching “${targetProjectName}” in your workspace. Would you like me to create this project first, or pick an existing project?`
-          : "Which project would you like me to add these tasks to?",
-        source: "clarification",
-      };
-    }
-
-    const countMatch = text.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+tasks\b/i);
-    const wordMap: Record<string, number> = {
-      one: 1, two: 2, three: 3, four: 4, five: 5,
-      six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-    };
-    const taskCount = countMatch
-      ? (wordMap[countMatch[1].toLowerCase()] ?? parseInt(countMatch[1], 10))
-      : 3;
-
-    const taskTitles = [
-      `Review requirements for ${matchedProject.name}`,
-      `Prepare implementation plan`,
-      `Execute review & verification`,
-    ];
-
-    const tasks = Array.from({ length: Math.min(taskCount, 10) }, (_, i) => ({
-      title: taskTitles[i] ?? `Next step ${i + 1} for ${matchedProject.name}`,
-      priority: (i === 0 ? "High" : "Medium") as TaskPriority,
-      projectId: matchedProject.id,
-    }));
-
-    return {
-      actions: [
-        {
-          id: "create_tasks",
-          params: { tasks },
-        },
-      ],
-      rationale: `Creates ${tasks.length} tasks in project “${matchedProject.name}”.`,
-      source: "intent_parser",
-    };
+  // A plan the model wrote without the tags: remove it too, so it never shows as raw JSON.
+  const ranges = planCandidates(text)
+    .filter(candidate => !candidate.tagged)
+    .map(candidate => [candidate.start, candidate.end] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push([range[0], range[1]]);
   }
+  for (const [from, to] of merged.reverse()) text = `${text.slice(0, from)}${text.slice(to)}`;
+  return text.replace(/\n{3,}/g, "\n\n").trim();
+}
 
-  // 3. Complete / Mark task as done
-  // e.g., "Mark my specified task as completed"
-  // e.g., "Complete task Fix tab bar spacing"
-  const isCompleteTask =
-    /\b(mark|complete|finish|check off|done)\b.*\btask\b/i.test(lower) ||
-    /\btask\b.*\b(completed|done|finished)\b/i.test(lower);
+/* ------------------------------------------------------------------ */
+/* Asking the model to fix its own block                               */
+/* ------------------------------------------------------------------ */
 
-  if (isCompleteTask) {
-    const taskTitleMatch =
-      text.match(/(?:task|called|named)\s+["'“]?([^"'”\n]+?)["'”]?\s*(?:as|\.|\,|$)/i);
-    const query = taskTitleMatch ? taskTitleMatch[1].trim() : "";
+/** The follow-up message that asks the model to resend only the block that could not be used. */
+export function repairRequest(problem: string): string {
+  return [
+    "[Folio] Your last reply could not be used as written.",
+    `Problem: ${problem}`,
+    "Send only the corrected block now: the same kind of block as before, complete and valid JSON, wrapped in its tags",
+    `(${AI_ACTION_PLAN_OPEN}…${AI_ACTION_PLAN_CLOSE} or ${AI_QUESTIONS_OPEN}…${AI_QUESTIONS_CLOSE}). Do not repeat the explanation and do not apologise.`,
+    "Use only ids from the workspace snapshot, or $refs to things created earlier in the same plan. Keep the text short so the block is not cut off.",
+  ].join("\n");
+}
 
-    let matchedTask = query
-      ? context?.tasks?.find(t => t.title.toLowerCase().includes(query.toLowerCase()))
-      : undefined;
-
-    if (!matchedTask && context?.tasks?.length) {
-      // Pick first non-completed task if specific one is requested generically
-      matchedTask = context.tasks.find(t => t.status !== "done") ?? context.tasks[0];
-    }
-
-    if (!matchedTask) {
-      return {
-        actions: [],
-        clarification: "Which task would you like to mark as completed?",
-        source: "clarification",
-      };
-    }
-
-    return {
-      actions: [
-        {
-          id: "complete_task",
-          params: { taskId: matchedTask.id },
-        },
-      ],
-      rationale: `Marks task “${matchedTask.title}” as completed.`,
-      source: "intent_parser",
-    };
+/** The tagged block (tags included) from a repair reply, or null. */
+export function blockFromRepair(reply: string): string | null {
+  for (const [open, close] of [[AI_QUESTIONS_OPEN, AI_QUESTIONS_CLOSE], [AI_ACTION_PLAN_OPEN, AI_ACTION_PLAN_CLOSE]] as const) {
+    const block = findTagged(reply, open, close);
+    if (block && block.raw.trim()) return `${open}\n${block.raw.trim()}\n${close}`;
   }
+  const candidate = planCandidates(reply)[0];
+  return candidate ? `${AI_ACTION_PLAN_OPEN}\n${candidate.raw.trim()}\n${AI_ACTION_PLAN_CLOSE}` : null;
+}
 
-  // 4. Update task priority
-  // e.g., "Update the priority of my specified task"
-  // e.g., "Set priority of task X to High"
-  const isUpdatePriority =
-    /\b(priority|urgent|high|medium|low)\b/i.test(lower) &&
-    /\b(update|change|set|make)\b.*\b(task|priority)\b/i.test(lower);
-
-  if (isUpdatePriority) {
-    let targetPriority: TaskPriority = "High";
-    if (/\b(urgent)\b/i.test(lower)) targetPriority = "Urgent";
-    else if (/\b(high)\b/i.test(lower)) targetPriority = "High";
-    else if (/\b(medium)\b/i.test(lower)) targetPriority = "Medium";
-    else if (/\b(low)\b/i.test(lower)) targetPriority = "Low";
-
-    const titleMatch = text.match(/(?:task|called|named)\s+["'“]?([^"'”\n]+?)["'”]?\s*(?:to|\.|\,|$)/i);
-    const query = titleMatch ? titleMatch[1].trim() : "";
-
-    let matchedTask = query
-      ? context?.tasks?.find(t => t.title.toLowerCase().includes(query.toLowerCase()))
-      : undefined;
-
-    if (!matchedTask && context?.tasks?.length) {
-      matchedTask = context.tasks[0];
-    }
-
-    if (!matchedTask) {
-      return {
-        actions: [],
-        clarification: "Which task would you like to update?",
-        source: "clarification",
-      };
-    }
-
-    return {
-      actions: [
-        {
-          id: "update_task",
-          params: { taskId: matchedTask.id, priority: targetPriority },
-        },
-      ],
-      rationale: `Updates priority of task “${matchedTask.title}” to ${targetPriority}.`,
-      source: "intent_parser",
-    };
-  }
-
-  // 5. Create reminder for task
-  // e.g., "Create a reminder for a task."
-  // e.g., "Remind me 1 hour before task X"
-  const isCreateReminder =
-    /\b(reminder|remind me|set a reminder|create a reminder)\b/i.test(lower);
-
-  if (isCreateReminder) {
-    let timing = "1h_before";
-    if (/15\s*m/i.test(lower)) timing = "15m_before";
-    else if (/30\s*m/i.test(lower)) timing = "30m_before";
-    else if (/1\s*d|day before/i.test(lower)) timing = "1d_before";
-    else if (/at due|due time/i.test(lower)) timing = "at_due";
-
-    const titleMatch =
-      text.match(/(?:task)\s+["'“]?([^"'”\n]+?)["'”]?\s*(?:\.|\,|$)/i) ??
-      text.match(/(?:for)\s+["'“]?([^"'”\n]+?)["'”]?\s*(?:\.|\,|$)/i);
-    const query = titleMatch ? titleMatch[1].trim().replace(/^task\s+/i, "").replace(/["'”]/g, "") : "";
-
-    let matchedTask = context?.tasks?.find(t =>
-      text.toLowerCase().includes(t.title.toLowerCase()) ||
-      (query && (t.title.toLowerCase() === query.toLowerCase() || t.title.toLowerCase().includes(query.toLowerCase())))
-    );
-
-    if (!matchedTask && context?.tasks?.length) {
-      matchedTask = context.tasks[0];
-    }
-
-    if (!matchedTask) {
-      return {
-        actions: [],
-        clarification: "Which task would you like me to set a reminder for?",
-        source: "clarification",
-      };
-    }
-
-    return {
-      actions: [
-        {
-          id: "create_reminder",
-          params: { taskId: matchedTask.id, timing, enabled: true },
-        },
-      ],
-      rationale: `Sets a reminder for task “${matchedTask.title}”.`,
-      source: "intent_parser",
-    };
-  }
-
-  // 6. Convert idea to project
-  // e.g., "Turn this idea into a project."
-  // e.g., "Convert idea 'Mobile App' into a project."
-  const isConvertIdea =
-    /\b(turn|convert|make)\b.*\bidea\b.*\b(into|to)\b.*\bproject\b/i.test(lower);
-
-  if (isConvertIdea) {
-    const titleMatch = text.match(/idea\s+["'“]?([^"'”\n]+?)["'”]?\s*(?:into|to|\.|\,|$)/i);
-    const query = titleMatch ? titleMatch[1].trim() : "";
-
-    let matchedIdea = query
-      ? context?.ideas?.find(i => i.title.toLowerCase().includes(query.toLowerCase()))
-      : undefined;
-
-    if (!matchedIdea && context?.ideas?.length) {
-      matchedIdea = context.ideas[0];
-    }
-
-    if (!matchedIdea) {
-      return {
-        actions: [],
-        clarification: "Which idea would you like to convert into a project?",
-        source: "clarification",
-      };
-    }
-
-    return {
-      actions: [
-        {
-          id: "convert_idea",
-          params: { ideaId: matchedIdea.id },
-        },
-      ],
-      rationale: `Converts idea “${matchedIdea.title}” into a project.`,
-      source: "intent_parser",
-    };
-  }
-
-  // 7. Create idea
-  // e.g., "Create an idea about a mobile application."
-  // e.g., "Capture an idea: Offline sync for mobile"
-  const isCreateIdea =
-    /\b(create|capture|add|save|new)\b.*\bidea\b/i.test(lower);
-
-  if (isCreateIdea) {
-    let ideaTitle = "";
-    const match =
-      text.match(/(?:about|called|named|titled|idea:)\s+["'“]?([^"'”\n.]+?)["'”]?\s*(?:\.|\,|$)/i) ??
-      text.match(/idea\s+["'“]([^"'”\n]+?)["'”]/i);
-    if (match) {
-      ideaTitle = match[1].trim();
-    } else {
-      const fallback = text.replace(/^(create|capture|add|new|an?)\s+idea\s*(about|for)?/i, "").trim();
-      ideaTitle = fallback.slice(0, 80) || "Mobile Application Architecture";
-    }
-
-    return {
-      actions: [
-        {
-          id: "create_idea",
-          params: {
-            title: ideaTitle,
-            description: `Idea spark captured via Folio AI: ${ideaTitle}`,
-            category: "Product",
-            color: "yellow",
-          },
-        },
-      ],
-      rationale: `Captures idea “${ideaTitle}”.`,
-      source: "intent_parser",
-    };
-  }
-
-  return null;
+/** The first reply with its unusable block swapped for the repaired one. */
+export function spliceRepair(original: string, block: string): string {
+  const lead = stripProtocolBlocks(original);
+  return `${lead}${lead ? "\n\n" : ""}${block}`;
 }

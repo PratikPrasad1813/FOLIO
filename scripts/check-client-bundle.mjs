@@ -21,7 +21,7 @@ const folders = requested.filter(existsSync);
 
 /** Text that only exists inside the code the chat needs, with what that code does. */
 const REQUIRED = [
-  { text: "Workspace project for", what: "reads the AI's reply and turns requests into Folio actions (intent pipeline)" },
+  { text: "The questions block is not valid JSON", what: "reads the AI's reply, its action plans and its questions (intent pipeline)" },
   { text: "[AI_ACTION_PLAN]", what: "recognises the action plan in an AI reply" },
   { text: "Folio AI generation requires an active Folio AI task", what: "sends a message to the AI provider (BYOK provider)" },
   { text: "Saving response", what: "saves a finished reply (task manager)" },

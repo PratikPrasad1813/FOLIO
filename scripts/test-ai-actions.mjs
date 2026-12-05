@@ -8,8 +8,9 @@ import { sql } from "drizzle-orm";
 const load = createRequire(import.meta.url)("./folio-test-loader.cjs");
 const { db, pool } = load(resolve("src/db/index.ts"));
 const {
-  parseNaturalLanguageIntent,
+  analyseReply,
   repairAndExtractActionPlan,
+  stripProtocolBlocks,
 } = load(resolve("src/lib/folio-ai/intent-pipeline.ts"));
 const { validateActionPlan } = load(resolve("src/lib/folio-ai/actions.ts"));
 
@@ -124,7 +125,7 @@ try {
   const a = await createAccount("AI Workspace Operator A");
   const b = await createAccount("AI Workspace Operator B");
 
-  console.log("\n--- SECTION 1: Robust Model Plan Extraction & Malformed JSON Repair ---");
+  console.log("\n--- SECTION 1: Reading what the AI writes (repair of slips, questions, refs) ---");
 
   // 1.1 Unclosed [AI_ACTION_PLAN] tag
   const unclosed = `Sure! I have prepared the plan:\n[AI_ACTION_PLAN]\n{"actions": [{"id": "create_project", "params": {"name": "Unclosed Tag Project"}}]}`;
@@ -144,202 +145,183 @@ try {
   ok(extractedRelaxed !== null, "Repairs trailing commas and single quotes");
   equal(extractedRelaxed[0].params.title, "Relaxed Task", "Extracted relaxed task title");
 
-  // 1.4 Action ID aliases normalization (create-task, add_project)
+  // 1.4 Apostrophes inside text (this used to throw the whole plan away)
+  const apostrophe = `[AI_ACTION_PLAN]{"actions":[{"id":"create_task","params":{"title":"Revise Euclid's lemma"}}]}[/AI_ACTION_PLAN]`;
+  equal(repairAndExtractActionPlan(apostrophe)[0].params.title, "Revise Euclid's lemma", "Apostrophes survive");
+
+  // 1.5 Action ID aliases normalization (create-task, add_project)
   const aliased = `[AI_ACTION_PLAN]\n{"actions": [{"id": "add_project", "params": {"name": "Aliased Project"}}, {"id": "new_task", "params": {"title": "Aliased Task"}}]}[/AI_ACTION_PLAN]`;
   const extractedAliased = repairAndExtractActionPlan(aliased);
   equal(extractedAliased[0].id, "create_project", "add_project normalized to create_project");
   equal(extractedAliased[1].id, "create_task", "new_task normalized to create_task");
 
-  // 1.5 Dependent reference placeholder validation
+  // 1.6 Dependent reference placeholders, old and new style
   const planWithDep = [
-    { id: "create_project", params: { name: "Parent Project" } },
-    { id: "create_task", params: { title: "Child Task", projectId: "$project.id" } },
+    { id: "create_project", params: { ref: "parent", name: "Parent Project" } },
+    { id: "create_task", params: { title: "Child Task", projectId: "$parent" } },
+    { id: "create_task", params: { title: "Legacy Child", projectId: "$project.id" } },
   ];
   const validatedDep = validateActionPlan(planWithDep);
-  equal(validatedDep[1].params.projectId, "$project.id", "Dependent placeholder $project.id is valid");
+  equal(validatedDep[1].params.projectId, "$parent", "A $ref to an earlier step is valid");
+  equal(validatedDep[2].params.projectId, "$project.id", "The older $project.id placeholder is still valid");
 
-  // 1.6 Common "add a project" wording and model-generated title aliases
-  const addProjectIntent = parseNaturalLanguageIntent("add a project called 'Folio - Rebuild'");
-  ok(addProjectIntent && addProjectIntent.actions.length === 1, "Parses the common 'add a project called' request");
-  equal(addProjectIntent.actions[0].params.name, "Folio - Rebuild", "Extracts the exact requested project name");
+  // 1.7 A model project plan that uses title instead of name
   const modelProjectPlan = repairAndExtractActionPlan(
     `[AI_ACTION_PLAN]\n{"actions":[{"id":"create_project","params":{"title":"Folio - Rebuild","description":"Creates a new project."}}]}\n[/AI_ACTION_PLAN]`,
   );
   ok(modelProjectPlan !== null, "Accepts a model project plan that uses title instead of name");
   equal(modelProjectPlan[0].params.name, "Folio - Rebuild", "Normalizes the model's project title to Folio's name field");
 
-  console.log("✓ Robust multi-strategy action extraction and JSON repair verified");
+  // 1.8 Questions, cut-off plans and what the person sees
+  const asked = analyseReply(`One thing first.\n[AI_QUESTIONS]{"questions":[{"question":"How long do you have?","options":["A day","A week"]}]}[/AI_QUESTIONS]`);
+  ok(asked.questions && asked.questions.length === 1 && asked.plan === null, "A questions block is read as questions");
+  const cut = analyseReply(`Plan:\n[AI_ACTION_PLAN]{"actions":[{"id":"create_tasks","params":{"tasks":[{"title":"One"},{"title":"Tw`);
+  ok(cut.plan === null && typeof cut.problem === "string", "A plan that was cut off is reported as a problem the AI can fix");
+  equal(stripProtocolBlocks(`Here you go.\n[AI_ACTION_PLAN]{"actions":[{"id":"create_idea","params":{"title":"x"}}]}[/AI_ACTION_PLAN]`), "Here you go.", "The person never sees the plan block");
 
-  console.log("\n--- SECTION 2: The 12 Real Workspace Workflows ---");
+  console.log("✓ Reading and repairing the AI's replies verified");
 
-  // Workflow 1: "Create a project called Website Redesign."
-  const prompt1 = "Create a project called Website Redesign.";
-  const intent1 = parseNaturalLanguageIntent(prompt1);
-  ok(intent1 && intent1.actions.length === 1, "Intent 1: parsed create_project");
-  equal(intent1.actions[0].params.name, "Website Redesign", "Intent 1: project name is Website Redesign");
-  const exec1 = await postActions(a.token, intent1.actions, true);
-  if (!exec1.body.results[0].ok) {
-    console.error("Workflow 1 failure detail:", exec1.body.results[0]);
-  }
-  equal(exec1.status, 200, "Workflow 1 executes");
-  equal(exec1.body.results[0].ok, true, "Workflow 1 succeeded");
-  const project1Id = exec1.body.results[0].result.id;
-  ok(project1Id, "Workflow 1 returned real project ID");
+  console.log("\n--- SECTION 2: Real workspace workflows, run as the AI would plan them ---");
+
+  const run = async (token, actions, confirm = true) => {
+    const response = await postActions(token, validateActionPlan(actions), confirm);
+    equal(response.status, 200, "The plan was accepted and run");
+    for (const result of response.body.results) ok(!/fetch failed/i.test(`${result.summary} ${result.error ?? ""}`), `No step ends with "fetch failed" (${result.actionId})`);
+    return response.body.results;
+  };
+
+  // Workflow 1: a single project
+  const [r1] = await run(a.token, [{ id: "create_project", params: { name: "Website Redesign" } }]);
+  equal(r1.ok, true, "Workflow 1 succeeded");
+  const project1Id = r1.result.id;
+  ok(project1Id, "Workflow 1 returned a real project id");
   let ws = await getWorkspace(a.token);
   ok(ws.projects.some(p => p.id === project1Id && p.name === "Website Redesign"), "Workflow 1 verified in PostgreSQL");
 
-  // Workflow 2: "Create a project with five tasks."
-  const prompt2 = "Create a project with five tasks.";
-  const intent2 = parseNaturalLanguageIntent(prompt2);
-  ok(intent2 && intent2.actions.length === 2, "Intent 2: parsed create_project + create_tasks");
-  equal(intent2.actions[1].id, "create_tasks", "Intent 2: second action is create_tasks");
-  equal(intent2.actions[1].params.tasks.length, 5, "Intent 2: contains exactly 5 tasks");
-  const exec2 = await postActions(a.token, intent2.actions, true);
-  equal(exec2.status, 200, "Workflow 2 executes");
-  equal(exec2.body.results[0].ok, true, "Workflow 2 project created");
-  const project2Id = exec2.body.results[0].result.id;
-  ok(project2Id, "Workflow 2 project ID returned");
-  equal(exec2.body.results[1].ok, true, "Workflow 2 tasks created");
-  equal(exec2.body.results[1].result.created.length, 5, "Workflow 2 created exactly 5 tasks");
+  // Workflow 2: a project with five tasks, using a ref
+  const r2 = await run(a.token, [
+    { id: "create_project", params: { ref: "site", name: "Launch Page" } },
+    { id: "create_tasks", params: { projectId: "$site", tasks: ["One", "Two", "Three", "Four", "Five"].map(title => ({ title })) } },
+  ]);
+  equal(r2[0].ok && r2[1].ok, true, "Workflow 2 project and tasks created");
+  equal(r2[1].result.created, 5, "Workflow 2 created exactly 5 tasks");
+  const project2Id = r2[0].result.id;
   ws = await getWorkspace(a.token);
-  const p2Tasks = ws.tasks.filter(t => t.projectId === project2Id);
-  equal(p2Tasks.length, 5, "Workflow 2: all 5 tasks are linked to project2Id in PostgreSQL");
+  equal(ws.tasks.filter(t => t.projectId === project2Id).length, 5, "Workflow 2: all 5 tasks are linked to the new project in PostgreSQL");
 
-  // Workflow 3: "Create three tasks in my existing project."
-  const prompt3 = "Create three tasks in my existing project Website Redesign.";
-  const intent3 = parseNaturalLanguageIntent(prompt3, { projects: ws.projects });
-  ok(intent3 && intent3.actions.length === 1, "Intent 3: parsed create_tasks for existing project");
-  equal(intent3.actions[0].params.tasks.length, 3, "Intent 3: 3 tasks parsed");
-  equal(intent3.actions[0].params.tasks[0].projectId, project1Id, "Intent 3: resolved existing Website Redesign ID");
-  const exec3 = await postActions(a.token, intent3.actions, true);
-  equal(exec3.status, 200, "Workflow 3 executes");
-  equal(exec3.body.results[0].ok, true, "Workflow 3 succeeded");
+  // Workflow 3: tasks in an existing project, by id
+  const r3 = await run(a.token, [{ id: "create_tasks", params: { projectId: project1Id, tasks: [{ title: "Audit pages" }, { title: "Draft wireframes" }, { title: "Review colours" }] } }]);
+  equal(r3[0].ok, true, "Workflow 3 succeeded");
   ws = await getWorkspace(a.token);
-  const p1Tasks = ws.tasks.filter(t => t.projectId === project1Id);
-  equal(p1Tasks.length, 3, "Workflow 3: verified 3 tasks added to Website Redesign in PostgreSQL");
+  equal(ws.tasks.filter(t => t.projectId === project1Id).length, 3, "Workflow 3: 3 tasks added to the existing project");
 
-  // Workflow 4: "Create a project with tasks, priorities, descriptions, and due dates."
-  const prompt4 = "Create a project called Brand Refresh with description 'Complete visual identity' and high priority due 2030-05-15 with three tasks.";
-  const intent4 = parseNaturalLanguageIntent(prompt4);
-  ok(intent4 && intent4.actions.length === 2, "Intent 4: parsed project with tasks and metadata");
-  equal(intent4.actions[0].params.name, "Brand Refresh", "Intent 4: name");
-  equal(intent4.actions[0].params.priority, "High", "Intent 4: priority High");
-  equal(intent4.actions[0].params.dueDate, "2030-05-15", "Intent 4: due date");
-  const exec4 = await postActions(a.token, intent4.actions, true);
-  equal(exec4.status, 200, "Workflow 4 executes");
-  const project4Id = exec4.body.results[0].result.id;
+  // Workflow 4: the full planner shape: project, milestones, tasks in milestones, sub-tasks, dates, priorities, labels, estimates
+  const r4 = await run(a.token, [
+    { id: "create_project", params: { ref: "orion", name: "Orion", description: "A new app", priority: "High", startDate: "2030-05-01", dueDate: "2030-05-15" } },
+    { id: "create_milestones", params: { projectId: "$orion", milestones: [
+      { ref: "research", title: "Research", dueDate: "2030-05-05" },
+      { ref: "build", title: "Build the first version", dueDate: "2030-05-12" },
+    ] } },
+    { id: "create_tasks", params: { projectId: "$orion", tasks: [
+      { title: "Interview five users", milestoneId: "$research", priority: "Urgent", dueDate: "2030-05-03", estimateMinutes: 90, labels: ["research"], subtasks: ["Write questions", "Book the calls"] },
+      { title: "Build the home screen", milestoneId: "$build", priority: "High", dueDate: "2030-05-10", startDate: "2030-05-06" },
+    ] } },
+  ]);
+  ok(r4.every(result => result.ok), "Workflow 4: every step succeeded");
+  const project4Id = r4[0].result.id;
   ws = await getWorkspace(a.token);
   const p4 = ws.projects.find(p => p.id === project4Id);
-  ok(p4 && p4.priority === "High" && p4.dueDate === "2030-05-15", "Workflow 4: verified in PostgreSQL");
+  ok(p4 && p4.priority === "High" && p4.dueDate === "2030-05-15" && p4.startDate === "2030-05-01", "Workflow 4: project dates and priority in PostgreSQL");
+  const m4 = ws.milestones.filter(m => m.projectId === project4Id);
+  equal(m4.length, 2, "Workflow 4: two milestones were created in the project");
+  const researchMilestone = m4.find(m => m.title === "Research");
+  const t4 = ws.tasks.filter(t => t.projectId === project4Id);
+  equal(t4.length, 2, "Workflow 4: two tasks were created in the project");
+  const interview = t4.find(t => t.title === "Interview five users");
+  equal(interview.milestoneId, researchMilestone.id, "Workflow 4: the task landed in the milestone it named by $ref");
+  ok(interview.priority === "Urgent" && interview.dueDate === "2030-05-03" && interview.estimateMinutes === 90, "Workflow 4: priority, due date and estimate saved");
+  equal(ws.subtasks.filter(s => s.taskId === interview.id).length, 2, "Workflow 4: both sub-tasks were saved with the task");
 
-  // Workflow 5: "Create an idea about a mobile application."
-  const prompt5 = "Create an idea about a mobile application.";
-  const intent5 = parseNaturalLanguageIntent(prompt5);
-  ok(intent5 && intent5.actions[0].id === "create_idea", "Intent 5: parsed create_idea");
-  const exec5 = await postActions(a.token, intent5.actions, true);
-  equal(exec5.status, 200, "Workflow 5 executes");
-  equal(exec5.body.results[0].ok, true, "Workflow 5 succeeded");
-  const idea5Id = exec5.body.results[0].result.id;
+  // Workflow 5 and 6: an idea, then turned into a project
+  const [r5] = await run(a.token, [{ id: "create_idea", params: { title: "Mobile application" } }]);
+  equal(r5.ok, true, "Workflow 5 succeeded");
+  const idea5Id = r5.result.id;
   ws = await getWorkspace(a.token);
   ok(ws.ideas.some(i => i.id === idea5Id), "Workflow 5: idea verified in PostgreSQL");
-
-  // Workflow 6: "Turn this idea into a project."
-  const prompt6 = "Turn this idea into a project.";
-  const intent6 = parseNaturalLanguageIntent(prompt6, { ideas: ws.ideas });
-  ok(intent6 && intent6.actions[0].id === "convert_idea", "Intent 6: parsed convert_idea");
-  equal(intent6.actions[0].params.ideaId, idea5Id, "Intent 6: resolved target ideaId");
-  const exec6 = await postActions(a.token, intent6.actions, true);
-  equal(exec6.status, 200, "Workflow 6 executes");
-  equal(exec6.body.results[0].ok, true, "Workflow 6 succeeded");
-  const convertedProjectId = exec6.body.results[0].result.id;
+  const [r6] = await run(a.token, [{ id: "convert_idea", params: { ideaId: idea5Id } }]);
+  equal(r6.ok, true, "Workflow 6 succeeded");
   ws = await getWorkspace(a.token);
-  ok(ws.projects.some(p => p.id === convertedProjectId), "Workflow 6: converted project exists in PostgreSQL");
-  ok(!ws.ideas.some(i => i.id === idea5Id), "Workflow 6: original idea deleted after conversion");
+  ok(ws.projects.some(p => p.id === r6.result.id), "Workflow 6: converted project exists");
+  ok(!ws.ideas.some(i => i.id === idea5Id), "Workflow 6: original idea removed after conversion");
 
-  // Workflow 7: "Mark my specified task as completed."
+  // Workflow 7: complete a task; 8: change a task; 9: reminder
   const targetTask = ws.tasks.find(t => t.projectId === project1Id);
-  ok(targetTask, "Target task for completion found");
-  const prompt7 = `Mark task “${targetTask.title}” as completed.`;
-  const intent7 = parseNaturalLanguageIntent(prompt7, { tasks: ws.tasks });
-  ok(intent7 && intent7.actions[0].id === "complete_task", "Intent 7: parsed complete_task");
-  equal(intent7.actions[0].params.taskId, targetTask.id, "Intent 7: resolved target taskId");
-  const exec7 = await postActions(a.token, intent7.actions, true);
-  equal(exec7.status, 200, "Workflow 7 executes");
-  equal(exec7.body.results[0].ok, true, "Workflow 7 succeeded");
+  const [r7] = await run(a.token, [{ id: "complete_task", params: { taskId: targetTask.id } }]);
+  equal(r7.ok, true, "Workflow 7 succeeded");
   ws = await getWorkspace(a.token);
-  const updatedTask7 = ws.tasks.find(t => t.id === targetTask.id);
-  ok(updatedTask7 && updatedTask7.status === "done" && updatedTask7.completed === true, "Workflow 7: task marked completed in PostgreSQL");
+  const done7 = ws.tasks.find(t => t.id === targetTask.id);
+  ok(done7.status === "done" && done7.completed === true, "Workflow 7: task marked completed in PostgreSQL");
 
-  // Workflow 8: "Update the priority of my specified task."
-  const taskToReprioritize = ws.tasks.find(t => t.projectId === project1Id && t.id !== targetTask.id);
-  ok(taskToReprioritize, "Task to reprioritize found");
-  const prompt8 = `Update the priority of task “${taskToReprioritize.title}” to High.`;
-  const intent8 = parseNaturalLanguageIntent(prompt8, { tasks: ws.tasks });
-  ok(intent8 && intent8.actions[0].id === "update_task", "Intent 8: parsed update_task");
-  equal(intent8.actions[0].params.taskId, taskToReprioritize.id, "Intent 8: resolved taskId");
-  equal(intent8.actions[0].params.priority, "High", "Intent 8: priority High");
-  const exec8 = await postActions(a.token, intent8.actions, true);
-  equal(exec8.status, 200, "Workflow 8 executes");
-  equal(exec8.body.results[0].ok, true, "Workflow 8 succeeded");
+  const taskToChange = ws.tasks.find(t => t.projectId === project1Id && t.id !== targetTask.id);
+  const [r8] = await run(a.token, [{ id: "update_task", params: { taskId: taskToChange.id, priority: "High", dueDate: "2030-06-01" } }]);
+  equal(r8.ok, true, "Workflow 8 succeeded");
   ws = await getWorkspace(a.token);
-  const reprioritized = ws.tasks.find(t => t.id === taskToReprioritize.id);
-  equal(reprioritized.priority, "High", "Workflow 8: priority updated to High in PostgreSQL");
+  const changed8 = ws.tasks.find(t => t.id === taskToChange.id);
+  ok(changed8.priority === "High" && changed8.dueDate === "2030-06-01", "Workflow 8: priority and due date updated in PostgreSQL");
 
-  // Workflow 9: "Create a reminder for a task."
-  const prompt9 = `Create a reminder 1h before for task “${taskToReprioritize.title}”.`;
-  const intent9 = parseNaturalLanguageIntent(prompt9, { tasks: ws.tasks });
-  ok(intent9 && intent9.actions[0].id === "create_reminder", "Intent 9: parsed create_reminder");
-  equal(intent9.actions[0].params.taskId, taskToReprioritize.id, "Intent 9: resolved taskId");
-  const exec9 = await postActions(a.token, intent9.actions, true);
-  equal(exec9.status, 200, "Workflow 9 executes");
-  equal(exec9.body.results[0].ok, true, "Workflow 9 succeeded");
+  const [r9] = await run(a.token, [{ id: "create_reminder", params: { taskId: taskToChange.id, enabled: true, timing: "1h_before" } }]);
+  equal(r9.ok, true, "Workflow 9 succeeded");
   const remindersRes = await request("/api/notifications/reminders", a.token);
-  ok(remindersRes.body.reminders.some(r => r.taskId === taskToReprioritize.id), "Workflow 9: reminder verified in PostgreSQL");
+  ok(remindersRes.body.reminders.some(r => r.taskId === taskToChange.id), "Workflow 9: reminder verified in PostgreSQL");
 
-  // Workflow 10: "Create a project with tasks, where one task has invalid data."
-  const projectWithInvalidTasks = [
-    { id: "create_project", params: { name: "Fault Tolerant Project" } },
-    {
-      id: "create_tasks",
-      params: {
-        tasks: [
-          { title: "Valid Task One", priority: "High", projectId: "$project.id" },
-          { title: "", priority: "Medium", projectId: "$project.id" }, // invalid: empty title
-          { title: "Valid Task Two", priority: "Low", projectId: "$project.id" },
-        ],
-      },
-    },
-  ];
-  // Validation catches empty title on client/validation layer
+  // Workflow 10: a bad step never stops the good ones
   let validationCaught = false;
   try {
-    validateActionPlan(projectWithInvalidTasks);
+    validateActionPlan([{ id: "create_tasks", params: { tasks: [{ title: "Fine" }, { title: "" }] } }]);
   } catch (err) {
     validationCaught = true;
-    ok(err.message.includes("title"), "Validator detects invalid empty task title");
+    ok(err.message.includes("title"), "The validator names the field that is wrong");
   }
-  ok(validationCaught, "Workflow 10: client/server validation caught invalid task");
+  ok(validationCaught, "Workflow 10: an empty task title is caught before anything runs");
 
-  // Now test partial task execution handling in action-executor
-  const partialExecutionPlan = [
-    { id: "create_project", params: { name: "Partial Recovery Project" } },
-    {
-      id: "create_tasks",
-      params: {
-        tasks: [
-          { title: "Surviving Task 1", priority: "High", projectId: "$project.id" },
-          { title: "Surviving Task 2", priority: "Medium", projectId: "$project.id" },
-        ],
-      },
-    },
-  ];
-  const exec10 = await postActions(a.token, partialExecutionPlan, true);
-  equal(exec10.status, 200, "Workflow 10: partial recovery plan executes");
-  equal(exec10.body.results[0].ok, true, "Project created");
-  equal(exec10.body.results[1].ok, true, "Tasks created and linked");
-  const partialProjId = exec10.body.results[0].result.id;
+  const r10 = await run(a.token, [
+    { id: "create_project", params: { ref: "ok", name: "Partial Recovery Project" } },
+    { id: "create_task", params: { title: "Needs a project that never existed", projectId: "$never_created" } },
+    { id: "create_tasks", params: { projectId: "$ok", tasks: [{ title: "Surviving Task 1" }, { title: "Surviving Task 2" }] } },
+  ]);
+  equal([r10[0].ok, r10[1].ok, r10[2].ok], [true, false, true], "Workflow 10: only the step with the missing reference was skipped");
+  ok(/never_created/.test(r10[1].summary + (r10[1].error ?? "")), "Workflow 10: the skipped step says why");
   ws = await getWorkspace(a.token);
-  equal(ws.tasks.filter(t => t.projectId === partialProjId).length, 2, "Workflow 10: 2 tasks verified in PostgreSQL");
+  equal(ws.tasks.filter(t => t.projectId === r10[0].result.id).length, 2, "Workflow 10: the other 2 tasks exist");
+
+  // Workflow 13: editing what exists: milestones, sub-tasks, bulk updates, and the destructive-confirmation rule
+  const milestoneId = researchMilestone.id;
+  const subtaskId = ws.subtasks.find(s => s.taskId === interview.id).id;
+  const r13 = await run(a.token, [
+    { id: "update_milestone", params: { milestoneId, dueDate: "2030-05-06" } },
+    { id: "complete_milestone", params: { milestoneId } },
+    { id: "create_subtasks", params: { taskId: interview.id, titles: ["Send thank-you notes"] } },
+    { id: "update_subtask", params: { subtaskId, completed: true } },
+    { id: "update_tasks", params: { taskIds: t4.map(t => t.id), status: "in_progress" } },
+  ]);
+  ok(r13.every(result => result.ok), "Workflow 13: every edit succeeded");
+  ws = await getWorkspace(a.token);
+  const editedMilestone = ws.milestones.find(m => m.id === milestoneId);
+  ok(editedMilestone.completed === true && editedMilestone.dueDate === "2030-05-06", "Workflow 13: milestone updated and reached");
+  equal(ws.subtasks.filter(s => s.taskId === interview.id).length, 3, "Workflow 13: a third sub-task was added");
+  ok(ws.subtasks.find(s => s.id === subtaskId).completed === true, "Workflow 13: a sub-task was ticked off");
+  ok(t4.every(t => ws.tasks.find(x => x.id === t.id).status === "in_progress"), "Workflow 13: both tasks changed status together");
+
+  const needsConfirm = await postActions(a.token, validateActionPlan([{ id: "delete_tasks", params: { taskIds: [t4[0].id] } }]), false);
+  equal(needsConfirm.status, 409, "A delete without approval is refused");
+  ws = await getWorkspace(a.token);
+  ok(ws.tasks.some(t => t.id === t4[0].id), "Nothing was deleted without approval");
+  const [deleted] = await run(a.token, [{ id: "delete_tasks", params: { taskIds: [t4[0].id] } }]);
+  equal(deleted.ok, true, "A delete with approval runs");
+
+  // Reports read the workspace without changing it
+  const [summary] = await run(a.token, [{ id: "workspace_summary", params: {} }]);
+  equal(summary.ok, true, "Workspace summary runs");
 
   // Workflow 11: "Refresh the page after an action and verify the records still exist."
   // Create a conversation, store a task with plan, query via fresh request
@@ -372,7 +354,7 @@ try {
 
   // Workflow 12: "Attempt to access another user's project or task and verify that access is denied."
   console.log("\n--- Testing Cross-User Access Rejection ---");
-  const foreignComplete = await postActions(b.token, [{ id: "complete_task", params: { taskId: taskToReprioritize.id } }], true);
+  const foreignComplete = await postActions(b.token, [{ id: "complete_task", params: { taskId: taskToChange.id } }], true);
   equal(foreignComplete.body.results[0].ok, false, "Cross-user complete_task denied");
   ok(foreignComplete.body.results[0].summary.includes("not in your workspace") || !foreignComplete.body.results[0].ok, "Access denial reported");
 
@@ -382,7 +364,7 @@ try {
   const foreignConvertIdea = await postActions(b.token, [{ id: "convert_idea", params: { ideaId: randomUUID() } }], true);
   equal(foreignConvertIdea.body.results[0].ok, false, "Cross-user convert_idea denied");
 
-  const foreignReminder = await postActions(b.token, [{ id: "create_reminder", params: { taskId: taskToReprioritize.id, enabled: true, timing: "1h_before" } }], true);
+  const foreignReminder = await postActions(b.token, [{ id: "create_reminder", params: { taskId: taskToChange.id, enabled: true, timing: "1h_before" } }], true);
   equal(foreignReminder.body.results[0].ok, false, "Cross-user create_reminder denied");
 
   console.log("✓ Cross-user security and isolation verified across all entity types");

@@ -263,10 +263,16 @@ async function withConnectionRetry<T>(operation: () => Promise<T>, readOnly: boo
   }
 }
 
-function createPool(): Pool {
+/**
+ * On Vercel every busy moment starts more server instances, and each keeps its own
+ * pool, so each one holds fewer connections (the database sees the sum).
+ */
+const DEFAULT_POOL_MAX = process.env.VERCEL === "1" ? 4 : 10;
+
+function createPool(connectionString: string = requireDatabaseUrl(), max: number = envInt("FOLIO_DB_POOL_MAX", DEFAULT_POOL_MAX, 1, 50), applicationName = "folio-web"): Pool {
   const created = new Pool({
-    connectionString: withVerifiedTls(requireDatabaseUrl()),
-    max: envInt("FOLIO_DB_POOL_MAX", 10, 1, 50),
+    connectionString: withVerifiedTls(connectionString),
+    max,
     // Hosted Postgres (Neon) closes idle connections; let the pool recycle them early.
     idleTimeoutMillis: envInt("FOLIO_DB_IDLE_TIMEOUT_MS", 20_000, 1_000, 600_000),
     // Never wait forever for a connection: a stuck request is what made clients appear to "hang".
@@ -275,7 +281,7 @@ function createPool(): Pool {
     query_timeout: envInt("FOLIO_DB_QUERY_TIMEOUT_MS", 30_000, 1_000, 300_000),
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
-    application_name: "folio-web",
+    application_name: applicationName,
   });
 
   // An idle client that the server drops emits "error" on the pool. Without a
@@ -324,6 +330,23 @@ export function getPool(): Pool {
   return isMockDbMode() ? (createMockPool() as unknown as Pool) : getRealPool();
 }
 
+/**
+ * A small pool for the few jobs that hold a database-wide lock across several statements
+ * (running migrations, the reminder scheduler). A lock like that only works on a normal
+ * connection, not through a "transaction pooler" such as Neon's -pooler address or PgBouncer.
+ * It uses DATABASE_URL_UNPOOLED when that is set (Neon's Vercel integration sets it) and
+ * otherwise DATABASE_URL, exactly as before.
+ */
+let sessionPoolInstance: Pool | null = null;
+export function getSessionPool(): Pool {
+  if (isMockDbMode()) return createMockPool() as unknown as Pool;
+  if (!sessionPoolInstance) {
+    const direct = process.env.DATABASE_URL_UNPOOLED?.trim();
+    sessionPoolInstance = createPool(direct || requireDatabaseUrl(), 2, "folio-web-session");
+  }
+  return sessionPoolInstance;
+}
+
 /** The shared Drizzle handle, created on first use — never at import time. */
 export function getDb(): FolioDatabase {
   return isMockDbMode() ? createMockDb() : getRealDb();
@@ -346,4 +369,6 @@ function forward<T extends object>(resolve: () => T): T {
 }
 
 export const pool: Pool = forward<Pool>(getPool);
+/** See getSessionPool(): use this, not `pool`, to hold a lock across several statements. */
+export const sessionPool: Pool = forward<Pool>(getSessionPool);
 export const db: FolioDatabase = forward<FolioDatabase>(getDb);

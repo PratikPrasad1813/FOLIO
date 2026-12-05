@@ -90,7 +90,7 @@ async function handlePATCH(request: Request, context: { params: Promise<{ id: st
 
     let results: AIActionResult[] | null | undefined;
     if (body.results !== undefined) {
-      if (body.results !== null && (!Array.isArray(body.results) || body.results.length > 25)) {
+      if (body.results !== null && (!Array.isArray(body.results) || body.results.length > 60)) {
         throw new SearchInputError("Invalid action results.");
       }
       results = body.results as AIActionResult[] | null;

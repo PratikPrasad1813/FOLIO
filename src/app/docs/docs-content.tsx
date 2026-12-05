@@ -58,6 +58,7 @@ export const chapters = [
       ["prompt-design", "Planning prompts"],
       ["byok-api", "BYOK provider configuration and limits"],
       ["ai-keys", "How your API key is protected"],
+      ["ai-planning", "How Folio AI plans your work"],
       ["ai-reliability", "When a reply is slow or fails"],
     ],
   },
@@ -997,6 +998,16 @@ POST   /api/ai/keys/models          // { provider, apiKey? } -> { models: [{ id,
               </ul>
               <p className="mt-4 leading-8"><strong>Running your own Folio.</strong> Set <code>FOLIO_ENCRYPTION_KEY</code> to a random secret of 32 or more characters (<code>openssl rand -base64 32</code>) and keep it out of the database and out of source control. Without it a production server refuses to save AI keys and says so in AI Settings. To change the secret later, put the new one in <code>FOLIO_ENCRYPTION_KEY</code> and the old one in <code>FOLIO_ENCRYPTION_KEY_PREVIOUS</code> (several, separated by commas): saved keys keep working and are sealed again with the new secret the next time they are used. If the old secret is dropped without doing this, people are asked to paste their key again; nothing else is lost.</p>
               <p className="mt-4 leading-8"><strong>The honest limit.</strong> Folio’s server has to open your key to call your provider, so anyone who controls both the server’s secret and its database could read it. That is why the secret lives in the server’s environment and not in the database. Use a key with a spending limit where your provider allows one, and rotate it if you suspect it leaked.</p>
+
+              <SectionTitle id="ai-planning">How Folio AI plans your work</SectionTitle>
+              <p className="leading-8">Folio AI behaves like a project manager who can use every part of Folio. For each reply the server gives the model two things: a general planning guide, and a fresh snapshot of your workspace. The snapshot has today’s date and time in your timezone, every active project with its milestones and progress, your open tasks (overdue first) with their sub-tasks, what you finished this week, your ideas, how busy each coming day is, and the next seven days of Google Calendar events if you connected it. Nothing is cached in the browser, so the web app and the desktop app give the same answers.</p>
+              <p className="mt-4 leading-8">The model decides what to do. Ask a question and it answers. Describe a goal (“I’m building an app called Orion”, “I have a test tomorrow”) and it works out how big the job is, then proposes a plan: a project, milestones for the bigger phases, tasks and sub-tasks with priorities, deadlines, estimates and labels, research or decision tasks at the start when something is unknown, and work spread across the days you really have. It can also edit, move, complete, reopen or delete what already exists, set reminders, manage calendar events and report on your workload. There is no list of topics or fixed answers behind this: the guide teaches how to plan, and the model reasons about your request and your workspace.</p>
+              <ul className="mt-3 list-disc space-y-2 pl-6 leading-8">
+                <li><strong>Questions only when they matter.</strong> If one missing fact would change the plan, Folio AI asks a short multiple-choice question. Tap an answer, choose <em>Something else</em> to type your own, or press <em>You decide</em>. It does not ask about things it can work out itself.</li>
+                <li><strong>You approve before anything changes.</strong> The plan appears as a project with its milestones and tasks, with dates and priorities. Plans that delete something need an extra tick.</li>
+                <li><strong>Plans run inside the server.</strong> Approving a plan does not call the site’s own web address, so it works the same on Render, Vercel or your own server. A step that cannot run is skipped with a plain reason, and the other steps still run.</li>
+                <li><strong>A plan that cannot be used is fixed once.</strong> If the model writes a plan that is cut off or has a mistake, Folio sends it back once and asks for that part again before showing you anything. If that fails too, you see a short message and nothing is changed.</li>
+              </ul>
 
               <SectionTitle id="ai-reliability">When a reply is slow or fails</SectionTitle>
               <p className="leading-8">A reply comes from the person’s own provider, so Folio watches it in three ways and always ends with a plain message instead of a spinner that never stops.</p>

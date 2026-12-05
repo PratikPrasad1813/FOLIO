@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { DatabaseUnavailableError, describeDatabaseError, isMockDbMode, pool } from "@/db";
+import { DatabaseUnavailableError, describeDatabaseError, isMockDbMode, pool, sessionPool } from "@/db";
 import { BASE_SCHEMA_STATEMENTS } from "@/db/base-schema";
 
 // Idempotent schema initialisation for Folio.
@@ -77,14 +77,16 @@ export async function readSchemaState(runner?: QueryRunner): Promise<SchemaState
  * session, so running it inside a pooled `db.transaction()` would open a second
  * connection and the advisory lock would not cover it. A session-level
  * advisory lock on the dedicated connection covers both layers and is released
- * explicitly, which also works with Neon's transaction pooling.
+ * explicitly. The connection comes from `sessionPool`, which skips a transaction
+ * pooler (Neon's -pooler address) because a lock held across statements needs a
+ * normal connection.
  */
 export async function applySchema(): Promise<{
   state: SchemaState;
   baseApplied: boolean;
   journalApplied: boolean;
 }> {
-  const client = await pool.connect();
+  const client = await sessionPool.connect();
   try {
     await client.query("select pg_advisory_lock($1)", [LOCK_KEY]);
     try {

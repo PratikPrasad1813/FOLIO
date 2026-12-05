@@ -70,7 +70,7 @@ Rather than scattering your focus across disjointed apps—one for notes, one fo
 
 ### Key Tenets
 - **Self-Managed Security:** Authentication and workspace records remain under your control. Sessions use opaque SHA-256 tokens in secure, HTTP-only, SameSite=Lax cookies with `scrypt` password hashing.
-- **Bring-your-own-key AI engine:** Folio AI runs on the user's own Anthropic (Claude 3.5 Sonnet/Haiku), OpenAI (GPT-4o / GPT-4o-mini), OpenRouter, or Google AI Studio (Gemini) key. Keys live in the user's browser and travel per request to an authenticated server route that streams from the chosen provider; the server holds no central AI credential. Responses, conversation history, task progress, and usage metadata are stored with the signed-in Folio account. Folio enforces a 10,000-token daily allowance per user.
+- **Bring-your-own-key AI engine:** Folio AI runs on the user's own Anthropic (Claude 3.5 Sonnet/Haiku), OpenAI (GPT-4o / GPT-4o-mini), OpenRouter, or Google AI Studio (Gemini) key. Each key is saved encrypted on the server (AES-256-GCM) and is never sent back to the browser; the server streams from the chosen provider and holds no central AI credential. Responses, conversation history and task progress are stored with the signed-in Folio account. Folio does not limit AI use: your provider's own limits and billing apply.
 - **Complete Data Ownership:** At any point, export your entire workspace as readable JSON or permanently delete your account with guaranteed zero orphaned records across all 25 PostgreSQL tables.
 - **Calm, Human Design:** Polished typography (`Instrument Serif` & `DM Sans`), thoughtful light/dark themes, subtle animations, and zero spam.
 
@@ -205,12 +205,14 @@ All screenshots are captured from the actual running application using Playwrigh
 
 ### Bring Your Own Key AI
 - Folio AI is BYOK: each user connects their own provider key in **AI Settings** (Folio AI panel → model pill). Supported providers are Anthropic (Claude), OpenAI (GPT), OpenRouter, and Google AI Studio (Gemini). **Test connection** checks the key and model in one click, and **Refresh list** loads the models your key can really use. The key is saved on the server, sealed with AES-256-GCM (per-key HKDF-derived key, random IV, bound to your account and provider) using `FOLIO_ENCRYPTION_KEY`, and is never stored in the browser or sent back to it: only the last four characters are shown. The server holds no central AI key and returns `400 api_key_required` without one. Rotate the server secret by moving the old one to `FOLIO_ENCRYPTION_KEY_PREVIOUS`.
-- **Honest data flow:** The current prompt and a bounded selection of workspace context are sent to the user's chosen provider for inference. Conversation history and task progress are stored by Folio for the signed-in user. Avoid sending secrets or unnecessary sensitive information in prompts.
-- **No Folio usage limits:** Folio does not count or limit AI use. Every request runs on your own provider key, so your provider’s rate limits and any billing on that key apply. Folio only keeps one request a sensible size: prompts are capped at 4,000 characters and each response at 1,024 output tokens.
+- **Honest data flow:** Your message, the recent conversation and a snapshot of your workspace (projects, milestones, open tasks, ideas and, if connected, the next week of calendar events) are sent to your chosen provider for inference. The snapshot is built fresh on the server for every reply, so Folio AI always sees your current workspace. Conversation history and task progress are stored by Folio for the signed-in user. Avoid sending secrets or unnecessary sensitive information in prompts.
+- **No Folio usage limits:** Folio does not count or limit AI use. Every request runs on your own provider key, so your provider’s rate limits and any billing on that key apply. Folio only keeps one request a sensible size: a message can be up to 8,000 characters, the conversation is shortened from its oldest end to fit, and a reply can be up to 8,192 tokens (the provider's limit applies if it is lower).
 - **A face of its own:** the assistant is a small paper page with a folded corner (`src/components/folio-ai-mark.tsx`). It has 18 moods (happy, excited, curious, listening, focused, surprised, confused, sleepy, sad and more) that follow what is happening: it listens while you type, smiles when a reply is ready, and looks sleepy late at night. Tap it on the Folio AI home screen to say hi. It follows the light and dark theme, and respects “reduce motion”.
 - **Mobile-friendly:** Inference is hosted, so Folio AI does not require WebGPU, model downloads, or a minimum device-memory threshold.
 - **Readable responses:** Assistant output renders Markdown as formatted content rather than showing raw heading and emphasis markers. Oversized prompts are rejected with a request to split them into smaller prompts.
-- **Verified Action Plans:** When AI prepares workspace changes, you inspect the exact proposed plan before confirming execution.
+- **Plans like a project manager:** Give Folio AI a plain request ("I'm building an app called Orion", "I have a test tomorrow") and it works out the size of the job, creates the **project**, sets **milestones** for the bigger phases, breaks the work into **tasks** and **sub-tasks** with **priorities, deadlines, estimates and labels**, starts with research or decision tasks when something is unknown, spreads the work over the days you actually have (it can see your workload and calendar), and can edit or complete what already exists. It can do what you can do in Folio: projects, milestones, tasks, sub-tasks, ideas, reminders, calendar events and reports. How it plans comes from the model reasoning over your workspace and a general planning guide (`src/lib/folio-ai/operating-manual.ts`), not from fixed rules about topics.
+- **Asks when it needs to:** If one missing fact would change the plan (a deadline it cannot infer, how much time you have), Folio AI asks a short multiple-choice question you can answer with a tap, or by typing your own answer, or by telling it to decide. It does not ask about things it can decide itself.
+- **Verified Action Plans:** Nothing changes until you approve. The plan is shown as a project with its milestones and tasks, dates and priorities. Plans run inside the server, so they work the same on Render, Vercel or your own server; each step reports plainly what was done or why it was skipped. If the AI writes a plan Folio cannot use, Folio asks it once to fix that part before showing you anything.
 - **Reliable Long-Running Tasks (No 3-Minute Cutoff):** Complex prompts and multi-step workspace plans are never killed by a fixed 180-second timer. A background task manager (`src/lib/folio-ai/task-manager.ts`) and PostgreSQL task table (`folio_ai_tasks`) persist task status (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), execution stages, periodic heartbeats, and intermediate partial output across in-app navigation and page refreshes.
 
 ### Contextual Notifications & Quiet Hours
@@ -273,6 +275,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 | Variable | Required | Description |
 | --- | --- | --- |
 | `DATABASE_URL` | **Yes** | PostgreSQL connection URL (e.g. `postgresql://user:pass@ep-xyz.neon.tech/neondb` or `postgresql://postgres:postgres@127.0.0.1:5432/app_db`) |
+| `DATABASE_URL_UNPOOLED` | Optional | The direct (not pooled) address of the same database. Used only for jobs that hold a lock across several statements (updating tables, the reminder scheduler). Neon's Vercel integration sets it; if it is missing, `DATABASE_URL` is used |
 | `APP_URL` | **Yes** | Canonical public origin (`http://localhost:3000` in dev, `https://folio-management-studio.onrender.com` in production) |
 | `NEXT_PUBLIC_APP_URL` | Optional | Same public origin as `APP_URL`; used by client-side integrations |
 | `FOLIO_ENCRYPTION_KEY` | **Yes** (prod) | 32+ character secret for AES-256-GCM encryption of Google tokens and saved AI keys (`openssl rand -base64 32`) |
@@ -504,6 +507,9 @@ This command:
    - `SMTP_URL` & `SMTP_FROM` (optional).
    - `FOLIO_CRON_SECRET` (optional).
 
+### Vercel Deployment
+Folio also deploys on Vercel as a one-service project (`vercel.json`). See **[VERCEL_DEPLOYMENT.md](VERCEL_DEPLOYMENT.md)** for the steps, the environment variables (including `DATABASE_URL_UNPOOLED`), how reminders are scheduled on the free plan, and how to point the desktop app at the new address.
+
 ### Node.js / Docker
 ```sh
 npm install
@@ -585,4 +591,8 @@ If you discover a potential security vulnerability, please report it responsibly
 ## License Information
 
 ## License
-This project is licensed under the MIT License - see the [LICENSE](LICENSE.txt) file for details.
+Folio is free and open source under the **[Apache License, Version 2.0](LICENSE.txt)**.
+
+In plain words: you can use, copy, modify and distribute Folio, including commercially, as long as you keep the licence and the [NOTICE](NOTICE) file with it and say what you changed. The licence also gives you an explicit patent grant from contributors, and the software comes with no warranty. Fonts in `public/fonts` and the npm and Cargo packages Folio depends on keep their own licences (see [NOTICE](NOTICE)).
+
+Contributions you send to this repository are accepted under the same Apache 2.0 licence (section 5 of the licence).

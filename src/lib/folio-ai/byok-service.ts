@@ -166,6 +166,38 @@ export interface StreamChatOptions {
  * (Anthropic top-level `system`, OpenAI `system` role).
  */
 export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOptions): Promise<void> {
+  // Folio asks for room to write a whole plan. A model that allows less says so before it
+  // writes anything, so ask again with a smaller limit instead of failing the person's request.
+  const ladder = [...new Set([options.maxOutputTokens, 4096, 2048].filter(value => value <= options.maxOutputTokens))];
+  let wroteSomething = false;
+  const watched: StreamChatOptions = { ...options, onToken: token => { wroteSomething = true; options.onToken(token); } };
+  for (let attempt = 0; attempt < ladder.length; attempt++) {
+    try {
+      await streamOnce(config, watched, ladder[attempt]);
+      return;
+    } catch (error) {
+      const tooBig = error instanceof TokenLimitRefused;
+      if (tooBig && !wroteSomething && attempt < ladder.length - 1) {
+        console.warn(`[folio-ai] ${config.provider} model ${config.model} allows fewer than ${ladder[attempt]} output tokens; retrying with ${ladder[attempt + 1]}`);
+        continue;
+      }
+      throw tooBig ? wrapProviderError(config, error.original) : error;
+    }
+  }
+}
+
+/** The provider said the requested reply length is more than this model allows. */
+class TokenLimitRefused extends Error {
+  constructor(readonly original: unknown) { super("token limit refused"); }
+}
+function refusesTokenLimit(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status;
+  if (status !== 400 && status !== 422) return false;
+  const message = String((error as { message?: unknown })?.message ?? "");
+  return /max(?:imum)?[_ ]?(?:completion[_ ]|output[_ ])?tokens|(?:completion|output) tokens|token limit/i.test(message);
+}
+
+async function streamOnce(config: BYOKConfig, options: StreamChatOptions, maxOutputTokens: number): Promise<void> {
   const client = createBYOKClient(config);
   const systemText = options.messages.filter(m => m.role === "system").map(m => m.content).join("\n\n");
   const chatMessages = options.messages
@@ -178,7 +210,7 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
       stream = await client.client.messages.create(
         {
           model: config.model,
-          max_tokens: Math.max(256, options.maxOutputTokens),
+          max_tokens: Math.max(256, maxOutputTokens),
           ...(systemText ? { system: systemText } : {}),
           messages: chatMessages,
           stream: true,
@@ -186,6 +218,7 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
         { signal: options.signal },
       );
     } catch (error) {
+      if (refusesTokenLimit(error)) throw new TokenLimitRefused(error);
       throw wrapProviderError(config, error);
     }
     try {
@@ -209,7 +242,7 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
     client.client.chat.completions.create(
       {
         model: config.model,
-        ...openAIChatLimits(config.provider, config.model, options.maxOutputTokens, withReasoning),
+        ...openAIChatLimits(config.provider, config.model, maxOutputTokens, withReasoning),
         messages: systemText
           ? [{ role: "system" as const, content: systemText }, ...chatMessages]
           : chatMessages,
@@ -228,6 +261,7 @@ export async function streamBYOKChat(config: BYOKConfig, options: StreamChatOpti
       stream = await openStream(false);
     }
   } catch (error) {
+    if (refusesTokenLimit(error)) throw new TokenLimitRefused(error);
     throw wrapProviderError(config, error);
   }
   try {

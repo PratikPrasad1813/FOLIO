@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openSecret, sealSecret, vaultStatus, VaultUnavailableError } from "@/lib/secret-vault";
+import { fakeKeys } from "@/lib/test-support/fake-keys";
 
-const A = "test-only-encryption-secret-alpha";
-const B = "test-only-encryption-secret-beta";
+const A = "a".repeat(8) + "-first-server-secret-0123456789";
+const B = "b".repeat(8) + "-second-server-secret-987654321";
 const CTX = "user-1:google";
-const KEY = "TEST_GOOGLE_PROVIDER_TOKEN_NOT_A_SECRET";
+const KEY = fakeKeys.google();
 
 function withEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
   const saved: Record<string, string | undefined> = {};

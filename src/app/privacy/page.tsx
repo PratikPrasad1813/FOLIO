@@ -39,7 +39,8 @@ export default function PrivacyPage() {
         <section>
           <h2>Folio AI and your AI provider</h2>
           <p>
-            Folio AI sends your prompt, relevant conversation context, and selected workspace context to the AI
+            Folio AI sends your prompt, the recent conversation, and a snapshot of your workspace (your projects,
+            milestones, open tasks, ideas and, if you connected Google Calendar, the next week of events) to the AI
             provider you connect with your own API key for inference. Your provider processes that information under
             its own terms and data-use settings. Do not put passwords, API keys, government identifiers, or other
             unnecessary sensitive details into AI prompts. Your API key is saved on Folio’s server in encrypted form

@@ -13,6 +13,10 @@ export interface AIProvider {
     onToken: (token: string) => void,
     onStage?: (stage: string) => void,
     taskId?: string,
+    /** The server fixed or replaced the reply after it was streamed: `text` is the whole reply from now on. */
+    onReplace?: (text: string) => void,
+    /** True when this asks the AI to carry on a reply that was cut off. */
+    resume?: boolean,
   ): Promise<{ text: string; outputTokens: number; promptTokens?: number }>;
   interrupt(): Promise<void>;
   resetConversation(): Promise<void>;

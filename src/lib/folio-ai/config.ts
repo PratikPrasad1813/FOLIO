@@ -10,13 +10,16 @@ export const FOLIO_AI_CONFIG = {
   provider: "byok" as const,
   modelId: "user-provided",
   modelName: "Your AI model",
-  contextWindowTokens: 4_096,
-  maxInputCharacters: 4_000,
-  maxOutputTokens: 1_024,
-  maxRequestTokens: 4_096,
+  // Today's models read far more than the old 4,096-token limit. A real plan (a project with
+  // milestones, tasks and sub-tasks) needs room to be written, and Folio AI needs room to read
+  // your workspace, so these limits are sized for planning, not for one-line answers.
+  contextWindowTokens: 32_000,
+  maxInputCharacters: 8_000,
+  maxOutputTokens: 8_192,
+  maxRequestTokens: 40_000,
   approximateCharactersPerToken: 4,
-  maxContextMessages: 6,
-  maxContextCharacters: 4_800,
+  maxContextMessages: 16,
+  maxContextCharacters: 24_000,
   heartbeatIntervalMilliseconds: 10_000,
   staleTaskTimeoutMilliseconds: 60_000,
   /** While the server is waiting on your AI provider it keeps the task alive itself, this often. */

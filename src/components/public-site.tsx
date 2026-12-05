@@ -951,7 +951,7 @@ const FAQ = [
   ],
   [
     "How does Folio AI protect my privacy?",
-    "Folio AI sends your prompt and bounded workspace context to the AI provider you connect with your own API key (Anthropic, OpenAI, OpenRouter, or Google AI Studio). Conversation history and task progress are stored with your Folio account. Folio does not count or limit your AI use; your provider's own limits and billing apply. Your key is stored in your browser and used only for your own requests. Proposed workspace actions remain visible for your review and confirmation.",
+    "Folio AI sends your messages and a snapshot of your workspace (projects, milestones, open tasks, ideas and, if you connected Google Calendar, the next week of events) to the AI provider you connect with your own API key (Anthropic, OpenAI, OpenRouter, or Google AI Studio). Conversation history and task progress are stored with your Folio account. Folio does not count or limit your AI use; your provider's own limits and billing apply. Your key is stored encrypted on Folio's server, is never sent back to your browser, and is used only for your own requests. Proposed workspace actions are shown for your review and nothing changes until you approve.",
   ],
   [
     "How does Google Calendar integration work?",

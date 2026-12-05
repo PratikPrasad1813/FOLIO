@@ -1,0 +1,10 @@
+Folio
+Copyright 2026 Pratik Prasad
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE.txt).
+
+Third-party material included in this repository keeps its own licence:
+  - Instrument Serif and DM Sans fonts (public/fonts): SIL Open Font License 1.1,
+    see the *-OFL.txt files next to the fonts.
+  - Software packages installed with npm and Cargo are licensed by their authors under
+    their own terms; those terms apply to those packages and are not changed by this file.

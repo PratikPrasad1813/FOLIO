@@ -2,7 +2,7 @@
 FOLIO DESKTOP WORKSPACE — SOFTWARE LICENSE, TERMS OF SERVICE & PRIVACY POLICY
 ================================================================================
 Last Updated: November 2026
-Copyright (c) 2026 PRATIK PRASAD. All rights reserved.
+Copyright 2026 Pratik Prasad. Folio is open source software.
 
 PLEASE READ THIS AGREEMENT CAREFULLY BEFORE INSTALLING OR USING FOLIO DESKTOP.
 BY INSTALLING, COPYING, OR OTHERWISE USING FOLIO, YOU AGREE TO BE BOUND BY THE
@@ -11,23 +11,20 @@ TERMS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT INSTALL OR USE THE SOFTWARE
 --------------------------------------------------------------------------------
 1. SOFTWARE LICENSE (END USER LICENSE AGREEMENT)
 --------------------------------------------------------------------------------
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Folio is free and open source software, licensed under the Apache License,
+Version 2.0 (the "License"). You may not use Folio except in compliance with the
+License. A copy of the License comes with the source code (LICENSE.txt) and is
+available at http://www.apache.org/licenses/LICENSE-2.0
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Under the License you may use, copy, modify and distribute Folio, including for
+commercial purposes, provided you keep the License and the NOTICE file with it
+and state any changes you made. Contributors give you a patent licence for their
+contributions, as described in section 3 of the License.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Unless required by applicable law or agreed to in writing, Folio is distributed
+on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+or implied. See the License for the specific language governing permissions and
+limitations under the License.
 
 --------------------------------------------------------------------------------
 2. TERMS OF SERVICE

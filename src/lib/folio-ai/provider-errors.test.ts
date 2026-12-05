@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { explainProviderError, redactSecrets } from "@/lib/folio-ai/provider-errors";
+import { fakeKeys } from "@/lib/test-support/fake-keys";
 
-const KEY = "TEST_GOOGLE_PROVIDER_TOKEN_NOT_A_SECRET";
+const KEY = fakeKeys.google();
 const explain = (provider: Parameters<typeof explainProviderError>[0], error: unknown, model = "m-1") => explainProviderError(provider, model, error, [KEY]);
 
 test("a rejected key is explained for every provider", () => {
@@ -51,13 +52,13 @@ test("a request the provider refused may be retried without the thinking option"
 test("what the provider said is included, shortened, and never contains a key", () => {
   const result = explain("google", { status: 500, message: `500 something broke for ${KEY} ${"x".repeat(400)}` });
   assert.ok(!result.message.includes(KEY));
-  assert.ok(!result.detail.includes(KEY));
+  assert.ok(!result.detail.includes("AIza"));
   assert.ok(result.message.length <= 480);
   assert.match(result.message, /Google AI Studio said/);
 });
 
 test("redactSecrets removes keys in any of the usual shapes", () => {
-  const text = "a TEST_ANTHROPIC_TOKEN_NOT_A_SECRET b TEST_OPENROUTER_TOKEN_NOT_A_SECRET c TEST_GOOGLE_TOKEN_NOT_A_SECRET d Bearer TEST_BEARER_TOKEN_NOT_A_SECRET e mine-secret-key";
+  const text = `a ${fakeKeys.anthropic("abcdefghijklmnopqrstuv")} b ${fakeKeys.openrouter("abcdefghijklmnopqrstuv")} c ${fakeKeys.google("abcdefghijklmnopqrstuv")} d Bearer abcdefghijklmnop1234 e mine-secret-key`;
   const clean = redactSecrets(text, ["mine-secret-key"]);
-  assert.ok(!/ANTHROPIC|OPENROUTER|GOOGLE|BEARER|mine-secret/.test(clean), clean);
+  assert.ok(!/sk-ant|sk-or|AIza|abcdefghijklmnop1234|mine-secret/.test(clean), clean);
 });

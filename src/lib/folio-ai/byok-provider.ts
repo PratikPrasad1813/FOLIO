@@ -202,7 +202,7 @@ export async function migrateLegacyBrowserKeys(): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 interface NeutralChunk {
-  type?: "token" | "usage" | "error";
+  type?: "token" | "usage" | "error" | "stage" | "replace";
   text?: string;
   promptTokens?: number;
   outputTokens?: number;
@@ -248,13 +248,15 @@ export class BYOKProvider implements AIProvider {
     onToken: (token: string) => void,
     onStage?: (stage: string) => void,
     taskId?: string,
+    onReplace?: (text: string) => void,
+    resume?: boolean,
   ): Promise<{ text: string; outputTokens: number; promptTokens?: number }> {
     if (!taskId) throw new Error("Folio AI generation requires an active Folio AI task.");
     onStage?.("Connecting to your AI provider…");
     const response = await fetch("/api/ai/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ taskId, messages }),
+      body: JSON.stringify({ taskId, messages, ...(resume ? { resume: true } : {}) }),
       signal,
     });
     if (!response.ok) {
@@ -289,6 +291,11 @@ export class BYOKProvider implements AIProvider {
       if (chunk.type === "token" && chunk.text) {
         text += chunk.text;
         onToken(chunk.text);
+      }
+      if (chunk.type === "stage" && chunk.text) onStage?.(chunk.text);
+      if (chunk.type === "replace" && typeof chunk.text === "string") {
+        text = chunk.text;
+        onReplace?.(chunk.text);
       }
       if (chunk.type === "usage") {
         if (typeof chunk.promptTokens === "number") promptTokens = chunk.promptTokens;

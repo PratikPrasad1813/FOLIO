@@ -1,0 +1,5 @@
+# The Windows desktop app (Tauri) is built by GitHub Actions, not by Vercel.
+src-tauri/
+desktop/
+.github/
+*.zip

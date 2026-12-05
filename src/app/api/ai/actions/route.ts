@@ -4,11 +4,13 @@ import { ACTION_BY_ID, ActionValidationError, validateActionPlan } from "@/lib/f
 import { executeAIActions } from "@/lib/folio-ai/action-executor";
 
 export const dynamic = "force-dynamic";
+// Vercel: running a big plan makes many database writes.
+export const maxDuration = 120;
 
 async function handlePOST(request: Request) {
   try {
     const user = await requireAIUser(request);
-    const body = await parseSmallJson(request, 32_768);
+    const body = await parseSmallJson(request, 200_000);
     if (Object.keys(body).some(key => !["actions", "confirm", "rationale"].includes(key))) {
       return aiJson({ error: "Only validated action plans are accepted. Prompts stay in your browser." }, 400);
     }

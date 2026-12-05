@@ -3,40 +3,31 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
-## V1.11 — 2026-12-02
+## V1.10 — 2026-12-04
 
-### Added
-- **Folio AI can ask structured multiple-choice questions for missing context.** It can present up to four contextual questions with selectable answers and an optional custom answer, then continue with the person's actual choices.
-- Conversation titles now summarize the first request instead of showing raw or overly generic text. Test prompts become names such as "Test preparation plan", while app prompts become plans named after the app.
-- Reloading Folio AI now opens a fresh chat while preserving the database-backed conversation history in the sidebar.
-
-### Changed
-- Action previews and partial-output cards now wrap long values, scroll when needed and keep status badges from forcing the card wider than the chat.
-- Small-screen clarification answers and action cards use compact, wrapping layouts.
+### Changed: Folio AI plans like a project manager
+- **It knows your whole workspace.** For every reply the server now builds a fresh snapshot: today's date and time in your timezone, every active project with its milestones and progress, open tasks (overdue first) with their sub-tasks, what you finished this week, ideas, how busy each coming day is, and the next seven days of Google Calendar events if connected. It is the same on the web and in the desktop app, and nothing is kept in the browser.
+- **It can do what you can do in Folio.** Projects, milestones (new), tasks, sub-tasks, ideas, reminders and calendar events: create, edit, move, complete, reopen, delete, in bulk, plus reports. A single plan can create a project, its milestones, the tasks inside each milestone, and their sub-tasks, deadlines, priorities, estimates and labels (steps point at things made earlier in the same plan with `"ref"` / `"$ref"`). Up to 60 steps, 40 tasks and 20 milestones per plan.
+- **It decides how to plan; nothing is hard-coded.** The old fallback that guessed actions from keywords in your message, and the canned replacement text, are gone. Folio AI is given a general planning guide (`operating-manual.ts`, generated from the same action definitions that validate plans) and your workspace, and reasons from them: it judges the size of the job, finds what is hard, starts with research or decisions when something is unknown, sets realistic dates, and spreads work across the days you have.
+- **It asks when it truly needs to.** If one missing fact would change the plan, it asks a short multiple-choice question (tap an answer, type your own, or press "You decide"). It does not ask about things it can work out.
+- **The plan is shown as a project.** Project → milestones → tasks, with dates, priorities, estimates, labels and sub-tasks, and existing items by name instead of by id.
 
 ### Fixed
-- Reload no longer silently resumes the previous active chat by accident; the saved conversations remain available and every reload begins in a new chat.
-- The partial-output UI no longer shows raw action JSON or lets long plan values escape the card.
-- The AI prompt requires honest, verified claims: action success is reported only after Folio confirms the workspace operation.
+- **"I completed 0 of 1 requested action: fetch failed".** Approving a plan used to call the server's own web address, which is an internal address on Render and Vercel. Plans now run inside the server on the database directly, for the person who is signed in. Each step says plainly what was done or why it was skipped, and one failing step no longer stops the others.
+- **Why plans were weak.** An apostrophe in a title ("Euclid's lemma") made the plan unreadable; replies were cut off at 1,024 tokens; plans with line breaks or long text were rejected; and the AI only knew your 20 most recent tasks. Replies can now be up to 8,192 tokens (with an automatic retry at a smaller limit if a provider refuses), the reader repairs the usual JSON slips, and long text is shortened instead of throwing the plan away.
+- **A plan the AI wrote badly is fixed on the server.** If a plan is cut off or has a mistake, Folio asks the model once to rewrite just that block before you see anything. If that fails too, you get a short plain message and nothing is changed.
+- **The "Ready for review" label on the plan card** was squashed into a tiny box and showed only one word. It now shows in full, and the plan and question cards keep a sensible minimum width.
+- **Security alert.** GitHub flagged test code that looked like a Google API key. The tests now put fake keys together at run time (`src/lib/test-support/fake-keys.ts`); there is no key-shaped text in the source. (The fake key is not real, so nothing needs revoking.)
 
-## V1.10 — 2026-12-02
+### Licence
+- **Folio is now licensed under the Apache License 2.0** (was MIT): `LICENSE.txt`, a new `NOTICE` file, package and Cargo metadata, the installer's licence page and the README are updated.
 
-### Added
-- **Folio AI now turns a goal with listed topics into a practical workspace plan.** It reads the real project and task context, recognizes the subject and deadline, chooses a clear project name, creates prioritized topic tasks, and sets urgent preparation work for the test or exam date.
-- **Folio AI can now plan and edit complete projects.** App, website, product and software prompts can create a project, milestones, dated tasks, priorities and smaller subtasks. Plans can include research, requirements, design, implementation, testing, documentation and launch work.
-- **Milestone and subtask actions are available to Folio AI.** It can create, update and delete milestones and subtasks, link tasks to milestones, and keep all actions inside the normal Folio confirmation and workspace validation flow.
-- The AI workspace context now includes project details, task details, milestones and subtasks so it can avoid duplicates and reference the user's real work when planning changes.
-- A focused math-test intent test verifies that a prompt about a test, arithmetic progression, geometric progression, propositions, surface area and linear equations creates a named project and concrete dated tasks.
-- An app-building intent test verifies that a simple prompt creates a named project, milestones and dated, prioritized tasks.
+### Added: Vercel
+- **Folio can be deployed on Vercel** as a one-service project (`vercel.json`), with a deploy guide: `VERCEL_DEPLOYMENT.md`. Database locks use `DATABASE_URL_UNPOOLED` when it is set (Neon's Vercel integration sets it), long AI requests declare their time limit, and the site's address is worked out from Vercel when `APP_URL` is empty.
+- **Reminders on any host:** `.github/workflows/reminders.yml` calls `/api/notifications/process` every 10 minutes (Vercel's free plan only allows a cron job once a day).
 
-### Changed
-- The AI system prompt now explicitly instructs Folio AI to inspect existing workspace context, avoid duplicate projects or tasks, identify difficult or high-impact work, use relative dates from the current date, and ask for clarification only when essential.
-- Large plans now use milestones and subtasks for structure; tasks receive deadlines and priorities based on urgency and impact.
-- The fallback action parser now derives a test-preparation project instead of using unrelated generic project steps, with topic-based titles and priorities rather than hard-coded industry milestones.
-- AI action execution now resolves the deployed public Folio API origin instead of relying on the request origin, so project and task creation also works reliably in the desktop app and production hosting environments.
-
-### Security
-- Scanner-triggering fake provider and encryption-key values in unit tests were replaced with unmistakably synthetic test-only strings. Production validation and encryption behavior are unchanged.
+### Tests
+- New: plan preview, workspace snapshot, operating manual, conversation fitting, action validation and `$ref` plans, fake-key fixtures. The AI actions integration script now runs real plans (project + milestones + tasks + sub-tasks, edits, bulk changes, partial failure) instead of the removed keyword parser.
 
 ## V1.9 — 2026-12-02
 

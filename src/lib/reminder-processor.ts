@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
-import { db, pool } from "@/db";
+import { db, sessionPool } from "@/db";
 import { ensureSchema } from "@/db/migrate";
 import {
   googleAccounts,
@@ -1480,7 +1480,8 @@ export async function processAllUsersReminders(
   released: number;
 }> {
   await ensureSchema();
-  const client = await pool.connect();
+  // The lock is held across several statements, so it needs a normal (non-pooled) connection.
+  const client = await sessionPool.connect();
   try {
     const lockRes = await client.query<{ locked: boolean }>(
       "SELECT pg_try_advisory_lock($1) AS locked",
