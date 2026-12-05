@@ -22,7 +22,7 @@ For an existing database, use its existing `DATABASE_URL` so that Folio continue
 
 ### Production on Render
 
-Set `DATABASE_URL` in the Render service's environment settings to the PostgreSQL provider's connection string. For the current deployment, the app's public origin is `https://folio-management-studio.onrender.com`; set both `APP_URL` and `NEXT_PUBLIC_APP_URL` to that value as well. Keep database credentials and other secrets in the host's environment settings, not in source control.
+Set `DATABASE_URL` in the Render service's environment settings to the PostgreSQL provider's connection string. For the current deployment, the app's public origin is `https://folio-management-studio.vercel.app`; set both `APP_URL` and `NEXT_PUBLIC_APP_URL` to that value as well. Keep database credentials and other secrets in the host's environment settings, not in source control.
 
 Before deploying schema changes to an existing database, take a database backup. Apply pending changes with `npm run db:migrate`, then run `npm run db:verify` to perform a read-only schema check. Neither command resets or deletes existing data.
 

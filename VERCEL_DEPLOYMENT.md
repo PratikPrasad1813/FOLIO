@@ -75,9 +75,9 @@ Reminders are created by the endpoint `/api/notifications/process`. Something ha
 
 ## 6. The desktop app
 
-The Windows app talks to your deployed website. Until you tell it otherwise it uses `https://folio-management-studio.onrender.com`, so keep Render running until the desktop app points at the new address.
+The Windows app talks to your deployed website, and the sign-in with Google or GitHub only works at an address that is registered with Google and GitHub (section 3). Since V1.12 the app is built to use `https://folio-management-studio.vercel.app`. An older address that Folio no longer runs on (the Render one) is ignored, so a desktop app that had saved it moves over by itself.
 
-To point new desktop builds at Vercel, add a GitHub Actions **variable** `NEXT_PUBLIC_FOLIO_API_URL` (**Settings → Secrets and variables → Actions → Variables**) with your Vercel address, then publish a new release. People then update the desktop app as usual.
+If your Vercel address is different (for example a custom domain), add a GitHub Actions **variable** `NEXT_PUBLIC_FOLIO_API_URL` (**Settings → Secrets and variables → Actions → Variables**) with that address, then publish a new release. For one computer you can also type the address under **Sync server** on the desktop sign-in screen, without a new release.
 
 ## 7. Check it works
 

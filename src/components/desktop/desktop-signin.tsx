@@ -19,21 +19,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DESKTOP_APP_VERSION } from "@/lib/desktop-downloads";
-import {
-  ArrowRight,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  Loader2,
-  LockKeyhole,
-  Mail,
-  Monitor,
-  Server,
-  ShieldCheck,
-  Sparkles,
-  User,
-  WifiOff,
-} from "lucide-react";
+import { Eye, EyeOff, HardDrive, Loader2, Scale, ShieldCheck } from "lucide-react";
 import {
   desktopSignInWithPassword,
   desktopSignUpWithPassword,
@@ -43,6 +29,7 @@ import {
   openDesktopOAuth,
 } from "@/lib/desktop/auth-store";
 import {
+  DEFAULT_DESKTOP_API_BASE,
   desktopApiBase,
   setDesktopApiBase,
 } from "@/lib/desktop/api-base";
@@ -81,6 +68,26 @@ function newOAuthFlowId(): string {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
   return `flow${Math.random().toString(16).slice(2).padEnd(16, "0")}${Date.now().toString(16)}`;
+}
+
+/** "folio-management-studio.vercel.app" from "https://folio-management-studio.vercel.app". */
+function hostOf(origin: string): string {
+  if (!origin) return "this computer";
+  try {
+    return new URL(origin).host || origin;
+  } catch {
+    return origin;
+  }
+}
+
+/** The Folio "F": ink stem and bar, with the lighter leaf. Drawn here so the desktop bundle needs no extra file. */
+function FolioWatermark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+      <path className="fd-wm-ink" d="M152 152Q152 88 216 88H400V192H256V408Q256 464 200 464H152Z" />
+      <path className="fd-wm-leaf" d="M288 224H400V288Q400 344 344 344H288Z" />
+    </svg>
+  );
 }
 
 const OAUTH_POLL_INTERVAL_MS = 2_000;
@@ -237,132 +244,181 @@ export function DesktopSignIn({
     e.preventDefault();
     const ok = setDesktopApiBase(customServer);
     if (ok) {
-      setServerSavedNotice("Server address updated.");
+      setCustomServer(desktopApiBase());
+      setServerSavedNotice("Saved. Folio will use this address from now on.");
       setTimeout(() => setServerSavedNotice(""), 3000);
     } else {
-      setError("Please enter a valid URL (e.g. http://localhost:3000 or https://folio-management-studio.onrender.com)");
+      setError(`Please enter a full web address, for example ${DEFAULT_DESKTOP_API_BASE}`);
     }
   }
 
+  const serverHost = hostOf(desktopApiBase());
+  const anyBusy = busy || oauthBusy !== null;
+  const heading =
+    reason === "expired" ? "Sign in again" : mode === "login" ? "Welcome back" : "Create your account";
+  const subheading =
+    reason === "expired"
+      ? "Your sign-in expired. Sign in to keep your workspace syncing."
+      : mode === "login"
+      ? "Sign in to open your workspace."
+      : "Set up a private workspace on this computer.";
+
   return (
-    <div className="folio-desktop-auth-container">
+    <div className="fd-root">
       <style>{desktopAuthStyles}</style>
 
-      <div className="folio-desktop-auth-shell">
-        {/* Top Header Badge */}
-        <div className="desktop-header-meta">
-          <div className="desktop-app-pill">
-            <Monitor size={14} className="desktop-icon" />
-            <span className="desktop-title-text">FOLIO DESKTOP WORKSPACE</span>
-            <span className="desktop-version-tag">v{DESKTOP_APP_VERSION.split(".").slice(0, 2).join(".")}</span>
-          </div>
-          <div className="desktop-isolation-pill">
-            <ShieldCheck size={13} />
-            <span>Device-Isolated Session</span>
-          </div>
+      <aside className="fd-brand" aria-label="About Folio Desktop">
+        <FolioWatermark className="fd-watermark" />
+
+        <div className="fd-brand-top">
+          {/* The real app icon (the same file Tauri bundles for the window and taskbar). */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export uses plain images */}
+          <img src="/folio-icon.png" alt="" width={44} height={44} className="fd-icon" draggable={false} />
+          <span className="fd-wordmark">Folio</span>
         </div>
 
-        {/* Auth Card */}
-        <div className="folio-desktop-card">
-          <div className="card-brand-header">
-            <div className="desktop-logo-wrapper">
-              {/* The REAL app icon (same asset Tauri bundles for the window/taskbar), not the inline marketing glyph. */}
-              {/* eslint-disable-next-line @next/next/no-img-element -- static export uses plain images */}
-              <img src="/folio-icon.png" alt="Folio" width={56} height={56} className="desktop-app-icon" draggable={false} />
-            </div>
-            <div className="card-headings">
-              <h2>
-                {reason === "expired"
-                  ? "Sign-In Expired"
-                  : mode === "login"
-                  ? "Welcome Back"
-                  : "Create Desktop Account"}
-              </h2>
-              <p>
-                {reason === "expired"
-                  ? "Your server token expired. Re-authenticate to resume silent background sync."
-                  : mode === "login"
-                  ? "Sign in to access your offline-ready desktop workspace."
-                  : "Set up your private workspace directly on this computer."}
-              </p>
-            </div>
-          </div>
+        <div className="fd-brand-main">
+          <h1 className="fd-headline">Everything you’re making, close at hand.</h1>
+          <p className="fd-lede">
+            Your projects, tasks and Folio AI live on this computer, so Folio opens instantly and keeps working without internet.
+          </p>
+          <ul className="fd-facts">
+            <li>
+              <HardDrive size={18} aria-hidden="true" />
+              <div>
+                <strong>Works offline.</strong>
+                <span>Your workspace is kept on this computer and syncs when you are back online.</span>
+              </div>
+            </li>
+            <li>
+              <ShieldCheck size={18} aria-hidden="true" />
+              <div>
+                <strong>Only this app signs in.</strong>
+                <span>Signing in here never touches the sessions in your web browser.</span>
+              </div>
+            </li>
+            <li>
+              <Scale size={18} aria-hidden="true" />
+              <div>
+                <strong>Free and open source.</strong>
+                <span>Folio is released under the Apache 2.0 licence.</span>
+              </div>
+            </li>
+          </ul>
+        </div>
 
-          {/* Mode Switcher Tabs */}
-          <div className="desktop-auth-tabs" role="tablist">
+        <div className="fd-brand-foot">
+          <div className="fd-sync" role="status">
+            <span className={`fd-dot${isOffline ? " is-offline" : ""}`} aria-hidden="true" />
+            <span className="fd-sync-text">{isOffline ? "You are offline" : `Syncs with ${serverHost}`}</span>
             <button
               type="button"
-              role="tab"
-              aria-selected={mode === "login"}
-              className={`auth-tab ${mode === "login" ? "active" : ""}`}
-              onClick={() => {
-                setMode("login");
-                setError("");
-                setNotice("");
-              }}
+              className="fd-link"
+              aria-expanded={showServerConfig}
+              aria-controls="fd-server-form"
+              onClick={() => setShowServerConfig(!showServerConfig)}
             >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "register"}
-              className={`auth-tab ${mode === "register" ? "active" : ""}`}
-              onClick={() => {
-                setMode("register");
-                setError("");
-                setNotice("");
-              }}
-            >
-              Create Account
+              {showServerConfig ? "Close" : "Change"}
             </button>
           </div>
 
-          {/* Status & Error Notices */}
-          {notice && <div className="auth-alert is-notice">{notice}</div>}
-          {error && <div className="auth-alert is-error">{error}</div>}
-          {isOffline && (
-            <div className="auth-alert is-warning">
-              <WifiOff size={15} />
-              <span>
-                You are currently offline. Initial sign-in requires an internet
-                connection. Once signed in, Folio works 100% offline.
-              </span>
-            </div>
+          {showServerConfig && (
+            <form id="fd-server-form" className="fd-server" onSubmit={handleSaveServer}>
+              <label htmlFor="fd-server-input">Sync server address</label>
+              <div className="fd-server-row">
+                <input
+                  id="fd-server-input"
+                  type="url"
+                  value={customServer}
+                  onChange={(e) => setCustomServer(e.target.value)}
+                  placeholder={DEFAULT_DESKTOP_API_BASE}
+                />
+                <button type="submit">Save</button>
+              </div>
+              {serverSavedNotice && <span className="fd-server-saved" role="status">{serverSavedNotice}</span>}
+            </form>
           )}
 
-          {/* Provider sign-in (Google / GitHub) — completes in the system browser, then hands the session back here. */}
-          <div className="desktop-oauth-buttons">
-            <button
-              type="button"
-              className="oauth-button"
-              disabled={busy || oauthBusy !== null}
-              onClick={() => void handleOAuth("google")}
-            >
-              {oauthBusy === "google" ? <Loader2 size={17} className="spin" /> : <GoogleMark />}
-              <span>Continue with Google</span>
-              <ArrowRight size={15} className="oauth-arrow" />
-            </button>
-            <button
-              type="button"
-              className="oauth-button"
-              disabled={busy || oauthBusy !== null}
-              onClick={() => void handleOAuth("github")}
-            >
-              {oauthBusy === "github" ? <Loader2 size={17} className="spin" /> : <GithubMark />}
-              <span>Continue with GitHub</span>
-              <ArrowRight size={15} className="oauth-arrow" />
-            </button>
-          </div>
-          <div className="oauth-separator" role="separator"><span /><b>or continue with email</b><span /></div>
+          <span className="fd-version">Version {DESKTOP_APP_VERSION}</span>
+        </div>
+      </aside>
 
-          {/* Form */}
-          <form className="desktop-auth-form" onSubmit={handleSubmit} noValidate>
-            {mode === "register" && (
-              <div className="input-group">
-                <label htmlFor="desktop-name">Your Full Name</label>
-                <div className="input-field-wrapper">
-                  <User size={16} className="input-icon" />
+      <main className="fd-stage">
+        <div className="fd-sheets">
+          <div className="fd-sheet fd-sheet-back" aria-hidden="true" />
+          <div className="fd-sheet fd-sheet-mid" aria-hidden="true" />
+
+          <section className="fd-paper" aria-labelledby="fd-heading">
+            <h2 id="fd-heading" className="fd-heading">{heading}</h2>
+            <p className="fd-subheading">{subheading}</p>
+
+            <div className="fd-tabs" role="tablist" aria-label="Sign in or create an account">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "login"}
+                className={`fd-tab${mode === "login" ? " is-active" : ""}`}
+                onClick={() => {
+                  setMode("login");
+                  setError("");
+                  setNotice("");
+                }}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "register"}
+                className={`fd-tab${mode === "register" ? " is-active" : ""}`}
+                onClick={() => {
+                  setMode("register");
+                  setError("");
+                  setNotice("");
+                }}
+              >
+                Create account
+              </button>
+            </div>
+
+            {notice && <div className="fd-alert is-notice" role="status">{notice}</div>}
+            {error && <div className="fd-alert is-error" role="alert">{error}</div>}
+            {isOffline && (
+              <div className="fd-alert is-warning" role="status">
+                You are offline. The first sign-in needs internet. After that, Folio works without it.
+              </div>
+            )}
+
+            {/* Google and GitHub finish in the system browser, then hand the session back to this app. */}
+            <div className="fd-oauth">
+              <button
+                type="button"
+                className="fd-oauth-button"
+                aria-label="Continue with Google"
+                disabled={anyBusy}
+                onClick={() => void handleOAuth("google")}
+              >
+                {oauthBusy === "google" ? <Loader2 size={17} className="fd-spin" /> : <GoogleMark />}
+                <span>Google</span>
+              </button>
+              <button
+                type="button"
+                className="fd-oauth-button"
+                aria-label="Continue with GitHub"
+                disabled={anyBusy}
+                onClick={() => void handleOAuth("github")}
+              >
+                {oauthBusy === "github" ? <Loader2 size={17} className="fd-spin" /> : <GithubMark />}
+                <span>GitHub</span>
+              </button>
+            </div>
+
+            <div className="fd-divider" role="separator"><span /><b>or use your email</b><span /></div>
+
+            <form className="fd-form" onSubmit={handleSubmit} noValidate>
+              {mode === "register" && (
+                <div className="fd-field">
+                  <label htmlFor="desktop-name">Your name</label>
                   <input
                     id="desktop-name"
                     name="name"
@@ -370,19 +426,16 @@ export function DesktopSignIn({
                     autoComplete="name"
                     required
                     maxLength={80}
-                    placeholder="e.g. Alex Morgan"
+                    placeholder="Alex Morgan"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     aria-invalid={submittedOnce && !nameValid}
                   />
                 </div>
-              </div>
-            )}
+              )}
 
-            <div className="input-group">
-              <label htmlFor="desktop-email">Email Address</label>
-              <div className="input-field-wrapper">
-                <Mail size={16} className="input-icon" />
+              <div className="fd-field">
+                <label htmlFor="desktop-email">Email</label>
                 <input
                   id="desktop-email"
                   name="email"
@@ -396,569 +449,300 @@ export function DesktopSignIn({
                   aria-invalid={submittedOnce && !emailValid}
                 />
               </div>
-            </div>
 
-            <div className="input-group">
-              <div className="label-with-hint">
+              <div className="fd-field">
                 <label htmlFor="desktop-password">Password</label>
-                <span className="input-hint">At least 8 characters</span>
-              </div>
-              <div className="input-field-wrapper">
-                <LockKeyhole size={16} className="input-icon" />
-                <input
-                  id="desktop-password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete={mode === "register" ? "new-password" : "current-password"}
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  aria-invalid={submittedOnce && !passwordValid}
-                />
-                <button
-                  type="button"
-                  className="password-toggle-btn"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword(!showPassword)}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              className="desktop-submit-button"
-              type="submit"
-              disabled={busy || oauthBusy !== null}
-            >
-              {busy ? (
-                <>
-                  <Loader2 size={16} className="spin" />
-                  <span>
-                    {mode === "login" ? "Signing In to Desktop..." : "Creating Account..."}
-                  </span>
-                </>
-              ) : (
-                <>
-                  {mode === "login" ? (
-                    <>
-                      <span>Sign In to Desktop</span>
-                      <ArrowRight size={16} />
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={16} />
-                      <span>Create Desktop Workspace</span>
-                    </>
-                  )}
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Explanatory callouts */}
-          <div className="desktop-perks-box">
-            <div className="perk-item">
-              <CheckCircle2 size={14} className="perk-icon" />
-              <span>
-                <strong>Desktop-Only:</strong> You will only be logged in this desktop application. Your web browser sessions are untouched.
-              </span>
-            </div>
-            <div className="perk-item">
-              <CheckCircle2 size={14} className="perk-icon" />
-              <span>
-                <strong>Local SQLite Mirror:</strong> Workspace data is stored locally on this computer for instant 0ms access offline.
-              </span>
-            </div>
-          </div>
-
-          {/* Footer & Server Configuration */}
-          <div className="desktop-footer-controls">
-            <button
-              type="button"
-              className="server-settings-toggle"
-              onClick={() => setShowServerConfig(!showServerConfig)}
-            >
-              <Server size={13} />
-              <span>Sync Server: {desktopApiBase() || "Local"}</span>
-            </button>
-
-            {showServerConfig && (
-              <form className="server-config-form" onSubmit={handleSaveServer}>
-                <label htmlFor="custom-server-input">Backend Server URL:</label>
-                <div className="server-input-row">
+                <div className="fd-password">
                   <input
-                    id="custom-server-input"
-                    type="url"
-                    value={customServer}
-                    onChange={(e) => setCustomServer(e.target.value)}
-                    placeholder="https://folio-management-studio.onrender.com"
+                    id="desktop-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={mode === "register" ? "new-password" : "current-password"}
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    placeholder={mode === "register" ? "At least 8 characters" : "Your password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    aria-invalid={submittedOnce && !passwordValid}
                   />
-                  <button type="submit">Save</button>
+                  <button
+                    type="button"
+                    className="fd-eye"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword(!showPassword)}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
                 </div>
-                {serverSavedNotice && (
-                  <span className="server-saved-msg">{serverSavedNotice}</span>
+              </div>
+
+              <button className="fd-submit" type="submit" disabled={anyBusy}>
+                {busy ? (
+                  <>
+                    <Loader2 size={16} className="fd-spin" />
+                    <span>{mode === "login" ? "Signing in…" : "Creating your account…"}</span>
+                  </>
+                ) : (
+                  <span>{mode === "login" ? "Sign in" : "Create account"}</span>
                 )}
-              </form>
-            )}
-          </div>
+              </button>
+            </form>
+          </section>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
 
 const desktopAuthStyles = `
-.folio-desktop-auth-container {
+.fd-root {
+  --fd-ink: #15101b;
+  --fd-ink-2: #231a2d;
+  --fd-on-ink: #f6f1fc;
+  --fd-on-ink-muted: #b9aecb;
+  --fd-line-on-ink: rgba(246, 241, 252, 0.13);
+  --fd-paper: #fbf9fe;
+  --fd-sheet-mid: #e8e0f5;
+  --fd-sheet-back: #d3c7ea;
+  --fd-text: #2a2332;
+  --fd-muted: #685f74;
+  --fd-line: #ddd5ea;
+  --fd-field-border: #c9bfdb;
+  --fd-mauve: #a994c6;
+  --fd-focus: #7456d0;
   min-height: 100vh;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 20px;
-  background: radial-gradient(circle at 50% 20%, #161822 0%, #0c0d12 100%);
-  color: #eceff4;
-  font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(420px, 540px);
+  background: radial-gradient(120% 90% at 0% 0%, var(--fd-ink-2) 0%, var(--fd-ink) 62%);
+  color: var(--fd-on-ink);
+  font-family: "DM Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
 }
+.fd-root *, .fd-root *::before, .fd-root *::after { box-sizing: border-box; }
+.fd-root button, .fd-root input { font: inherit; }
 
-.folio-desktop-auth-shell {
-  width: 100%;
-  max-width: 440px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.desktop-header-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px;
-}
-
-.desktop-app-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 5px 12px;
-  border-radius: 20px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: #a0a6b8;
-}
-
-.desktop-icon {
-  color: #7c6cf0;
-}
-
-.desktop-version-tag {
-  background: #7c6cf0;
-  color: #fff;
-  padding: 1px 6px;
-  border-radius: 8px;
-  font-size: 9.5px;
-  font-weight: 700;
-}
-
-.desktop-isolation-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: #34d399;
-  font-weight: 500;
-}
-
-.folio-desktop-card {
-  background: #14161f;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 20px;
-  padding: 30px 28px;
-  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(124, 108, 240, 0.08);
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.card-brand-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.desktop-logo-wrapper {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  min-width: 56px;
-  border-radius: 14px;
+/* ---------- Left: what Folio Desktop is ---------- */
+.fd-brand {
+  position: relative;
   overflow: hidden;
-  box-shadow: 0 10px 24px -8px rgba(90, 78, 205, 0.45);
-}
-
-.desktop-app-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  display: block;
-}
-
-.card-headings h2 {
-  margin: 0;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: #fff;
-}
-
-.card-headings p {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: #9297a5;
-}
-
-.desktop-auth-tabs {
-  display: flex;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 10px;
-  padding: 3px;
-  gap: 4px;
-}
-
-.desktop-oauth-buttons {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 44px 48px 36px 56px;
+  min-width: 0;
 }
+.fd-watermark {
+  position: absolute;
+  width: min(78%, 620px);
+  right: -9%;
+  bottom: -16%;
+  pointer-events: none;
+}
+.fd-wm-ink { fill: rgba(246, 241, 252, 0.045); }
+.fd-wm-leaf { fill: rgba(169, 148, 198, 0.1); }
+.fd-brand > :not(.fd-watermark) { position: relative; }
 
-.oauth-button {
-  min-height: 42px;
+.fd-brand-top { display: flex; align-items: center; gap: 12px; }
+.fd-icon { width: 44px; height: 44px; border-radius: 11px; display: block; }
+.fd-wordmark { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+
+.fd-brand-main { max-width: 520px; }
+.fd-headline {
+  margin: 0;
+  font-family: "Folio Editorial", "Instrument Serif", Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(40px, 4.7vw, 64px);
+  line-height: 1.03;
+  letter-spacing: -0.012em;
+  color: var(--fd-on-ink);
+  text-wrap: balance;
+}
+.fd-lede {
+  margin: 20px 0 0;
+  max-width: 46ch;
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--fd-on-ink-muted);
+}
+.fd-facts { list-style: none; margin: 30px 0 0; padding: 0; display: grid; gap: 18px; max-width: 46ch; }
+.fd-facts li { display: grid; grid-template-columns: 20px 1fr; gap: 14px; align-items: start; }
+.fd-facts svg { color: var(--fd-mauve); margin-top: 2px; }
+.fd-facts strong { display: block; font-size: 14px; font-weight: 650; color: var(--fd-on-ink); }
+.fd-facts span { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.5; color: var(--fd-on-ink-muted); }
+
+.fd-brand-foot { display: grid; gap: 10px; border-top: 1px solid var(--fd-line-on-ink); padding-top: 16px; max-width: 520px; }
+.fd-sync { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--fd-on-ink-muted); min-width: 0; }
+.fd-sync-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #7fd6a5; box-shadow: 0 0 0 3px rgba(127, 214, 165, 0.16); }
+.fd-dot.is-offline { background: #f0b44c; box-shadow: 0 0 0 3px rgba(240, 180, 76, 0.18); }
+.fd-link { background: none; border: 0; padding: 2px 4px; margin-left: 2px; color: #d3c6f0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; border-radius: 4px; }
+.fd-link:hover { color: #fff; }
+.fd-version { font-size: 12.5px; color: #8f84a3; }
+
+.fd-server { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--fd-line-on-ink); border-radius: 10px; background: rgba(246, 241, 252, 0.04); }
+.fd-server label { font-size: 12.5px; font-weight: 600; color: var(--fd-on-ink); }
+.fd-server-row { display: flex; gap: 8px; }
+.fd-server-row input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(246, 241, 252, 0.25); background: rgba(0, 0, 0, 0.25); color: #fff; font-size: 13px; }
+.fd-server-row input::placeholder { color: #8f84a3; }
+.fd-server-row button { height: 38px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--fd-mauve); color: #1b1424; font-weight: 650; cursor: pointer; }
+.fd-server-row button:hover { background: #bba9d6; }
+.fd-server-saved { font-size: 12.5px; color: #8fe0b2; }
+
+/* ---------- Right: the top sheet of the folio ---------- */
+.fd-stage { display: grid; place-items: center; padding: 36px 44px 36px 20px; overflow-y: auto; min-width: 0; }
+.fd-sheets { position: relative; width: 100%; max-width: 420px; }
+.fd-sheet { position: absolute; inset: 0; border-radius: 18px; }
+.fd-sheet-mid { background: var(--fd-sheet-mid); transform: translate(11px, 10px) rotate(1.7deg); animation: fd-fan-mid 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both; }
+.fd-sheet-back { background: var(--fd-sheet-back); transform: translate(-9px, 7px) rotate(-2.5deg); animation: fd-fan-back 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both; }
+@keyframes fd-fan-mid { from { transform: none; } to { transform: translate(11px, 10px) rotate(1.7deg); } }
+@keyframes fd-fan-back { from { transform: none; } to { transform: translate(-9px, 7px) rotate(-2.5deg); } }
+
+.fd-paper {
+  position: relative;
+  padding: 32px 32px 28px;
+  border-radius: 18px;
+  background: var(--fd-paper);
+  color: var(--fd-text);
+  box-shadow: 0 30px 70px -26px rgba(0, 0, 0, 0.75);
+}
+.fd-heading {
+  margin: 0;
+  font-family: "Folio Editorial", "Instrument Serif", Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 36px;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+}
+.fd-subheading { margin: 7px 0 0; font-size: 14px; line-height: 1.5; color: var(--fd-muted); }
+
+.fd-tabs { display: flex; gap: 24px; margin: 20px 0 18px; border-bottom: 1px solid var(--fd-line); }
+.fd-tab {
+  margin-bottom: -1px;
+  padding: 8px 0 10px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--fd-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.fd-tab:hover { color: var(--fd-text); }
+.fd-tab.is-active { color: var(--fd-text); border-bottom-color: var(--fd-focus); }
+
+.fd-alert { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; border: 1px solid transparent; }
+.fd-alert.is-error { background: #fdeef1; border-color: #f2c4cf; color: #86182f; }
+.fd-alert.is-notice { background: #f0ebfb; border-color: #d8cdf2; color: #3e2b8a; }
+.fd-alert.is-warning { background: #fff5df; border-color: #efd8a2; color: #6f4500; }
+
+.fd-oauth { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fd-oauth-button {
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: #0d0e14;
-  color: #e6e9f2;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 9px;
-  font-size: 13px;
+  border: 1px solid var(--fd-field-border);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--fd-text);
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
+.fd-oauth-button:hover:not(:disabled) { background: #f5f0fc; border-color: var(--fd-mauve); }
+.fd-oauth-button:disabled { opacity: 0.6; cursor: not-allowed; }
 
-.oauth-button:hover:not(:disabled) {
-  border-color: rgba(124, 108, 240, 0.55);
-  background: #12141c;
-}
+.fd-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--fd-muted); font-size: 13px; }
+.fd-divider span { flex: 1; height: 1px; background: var(--fd-line); }
+.fd-divider b { font-weight: 500; }
 
-.oauth-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.oauth-arrow {
-  color: #6c7385;
-}
-
-.oauth-separator {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #6c7385;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
-.oauth-separator span {
-  flex: 1;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.oauth-separator b {
-  font-weight: 600;
-}
-
-.auth-tab {
-  flex: 1;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: none;
-  background: transparent;
-  color: #8c92a4;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.18s ease;
-}
-
-.auth-tab.active {
-  background: #7c6cf0;
-  color: #ffffff;
-  box-shadow: 0 2px 8px rgba(124, 108, 240, 0.35);
-}
-
-.auth-alert {
-  padding: 10px 14px;
-  border-radius: 9px;
-  font-size: 12px;
-  line-height: 1.5;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.auth-alert.is-error {
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #fca5a5;
-}
-
-.auth-alert.is-warning {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  color: #fcd34d;
-}
-
-.auth-alert.is-notice {
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: #93c5fd;
-}
-
-.desktop-auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 15px;
-}
-
-.input-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.input-group label {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  color: #a4abbd;
-  text-transform: uppercase;
-}
-
-.label-with-hint {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.input-hint {
-  font-size: 11px;
-  color: #6c7385;
-}
-
-.input-field-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.input-icon {
-  position: absolute;
-  left: 14px;
-  color: #6c7385;
-  pointer-events: none;
-}
-
-.input-field-wrapper input {
+.fd-form { display: grid; gap: 14px; }
+.fd-field { display: grid; gap: 6px; }
+.fd-field label { font-size: 13px; font-weight: 600; color: var(--fd-text); }
+.fd-field input {
   width: 100%;
-  min-height: 44px;
-  padding: 0 14px 0 40px;
-  background: #0d0e14;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 9px;
-  color: #f1f3f7;
-  font-size: 13.5px;
-  transition: border-color 0.15s, box-shadow 0.15s;
-  box-sizing: border-box;
-}
-
-.input-field-wrapper input:focus-visible {
-  outline: none;
-  border-color: #7c6cf0;
-  box-shadow: 0 0 0 3px rgba(124, 108, 240, 0.2);
-}
-
-.input-field-wrapper input[aria-invalid="true"] {
-  border-color: #ef4444;
-}
-
-.password-toggle-btn {
-  position: absolute;
-  right: 6px;
-  background: transparent;
-  border: none;
-  color: #6c7385;
-  padding: 8px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-}
-
-.password-toggle-btn:hover {
-  color: #eceff4;
-}
-
-.desktop-submit-button {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: #7c6cf0;
-  color: #fff;
-  border: none;
-  border-radius: 9px;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 14px rgba(124, 108, 240, 0.4);
-  transition: transform 0.15s, background 0.15s;
-  margin-top: 4px;
-}
-
-.desktop-submit-button:hover:not(:disabled) {
-  background: #6e5de6;
-  transform: translateY(-1px);
-}
-
-.desktop-submit-button:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.desktop-perks-box {
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--fd-field-border);
   border-radius: 10px;
-  padding: 12px 14px;
+  background: #fff;
+  color: var(--fd-text);
+  font-size: 14.5px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.fd-field input::placeholder { color: #9d94aa; }
+.fd-field input:hover { border-color: #b3a6cc; }
+.fd-field input:focus-visible { outline: none; border-color: var(--fd-focus); box-shadow: 0 0 0 3px rgba(116, 86, 208, 0.22); }
+.fd-field input[aria-invalid="true"] { border-color: #c0364f; }
+.fd-password { position: relative; }
+.fd-password input { padding-right: 46px; }
+.fd-eye { position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--fd-muted); cursor: pointer; }
+.fd-eye:hover { color: var(--fd-text); background: #f0eaf9; }
+
+.fd-submit {
+  height: 46px;
+  margin-top: 4px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.perk-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: #8c92a4;
-}
-
-.perk-item strong {
-  color: #c9cedc;
-}
-
-.perk-icon {
-  color: #34d399;
-  min-width: 14px;
-  margin-top: 2px;
-}
-
-.desktop-footer-controls {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  padding-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.server-settings-toggle {
-  background: transparent;
-  border: none;
-  color: #6c7385;
-  font-size: 11px;
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  padding: 0;
-  transition: color 0.15s;
-}
-
-.server-settings-toggle:hover {
-  color: #a0a6b8;
-}
-
-.server-config-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  background: #0d0e14;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.server-config-form label {
-  font-size: 10.5px;
-  color: #8c92a4;
-  text-transform: uppercase;
-  font-weight: 600;
-}
-
-.server-input-row {
-  display: flex;
+  justify-content: center;
   gap: 8px;
-}
-
-.server-input-row input {
-  flex: 1;
-  background: #14161f;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: #2a2332;
   color: #fff;
-  padding: 6px 10px;
-  font-size: 12px;
-}
-
-.server-input-row button {
-  background: #7c6cf0;
-  color: #fff;
-  border: none;
-  border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
   cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
 }
+.fd-submit:hover:not(:disabled) { background: #3b3146; }
+.fd-submit:active:not(:disabled) { transform: translateY(1px); }
+.fd-submit:disabled { opacity: 0.65; cursor: not-allowed; }
 
-.server-saved-msg {
-  font-size: 11px;
-  color: #34d399;
+.fd-tab:focus-visible, .fd-oauth-button:focus-visible, .fd-submit:focus-visible, .fd-eye:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.fd-link:focus-visible, .fd-server-row button:focus-visible, .fd-server-row input:focus-visible { outline: 2px solid #d3c6f0; outline-offset: 2px; }
+
+.fd-spin { animation: fd-spin 1s linear infinite; }
+@keyframes fd-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Smaller windows ---------- */
+@media (max-width: 1060px) {
+  .fd-root { grid-template-columns: minmax(0, 1fr) minmax(400px, 470px); }
+  .fd-brand { padding: 36px 32px 30px 36px; }
+  .fd-headline { font-size: 40px; }
+  .fd-facts span { display: none; }
+  .fd-stage { padding: 28px 28px 28px 8px; }
 }
-
-.spin {
-  animation: spin 1s linear infinite;
+@media (max-width: 860px) {
+  .fd-root { grid-template-columns: 1fr; }
+  .fd-brand-main { display: none; }
+  .fd-brand { padding: 20px 24px 8px; gap: 12px; }
+  .fd-brand-foot { border-top: 0; padding-top: 0; }
+  .fd-stage { padding: 12px 24px 28px; }
 }
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@media (max-height: 720px) {
+  .fd-stage { padding-block: 20px; }
+  .fd-paper { padding: 22px 26px 20px; }
+  .fd-heading { font-size: 30px; }
+  .fd-tabs { margin: 14px 0 14px; }
+  .fd-divider { margin: 12px 0; }
+  .fd-form { gap: 11px; }
+  .fd-field input, .fd-oauth-button { height: 40px; }
+  .fd-submit { height: 42px; }
+  .fd-eye { top: 2px; }
+  .fd-brand { padding-block: 26px 22px; }
+  .fd-lede { margin-top: 14px; }
+  .fd-facts { margin-top: 20px; gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fd-sheet-mid, .fd-sheet-back { animation: none; }
 }
 `;

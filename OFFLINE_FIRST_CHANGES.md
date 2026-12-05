@@ -71,7 +71,7 @@ architecture level, not patched over:
   dot), the outbox stays durable, no unhandled rejections, no error modals,
   no console spam. `online` → `syncing` (yellow pulse) → `synced` (green).
 - All engine URLs are ABSOLUTE (`src/lib/desktop/api-base.ts`) — default
-  `https://folio-management-studio.onrender.com`, overridable via
+  `https://folio-management-studio.vercel.app` (it was Render before V1.12), overridable via
   `localStorage["folio.desktop.apiBase"]` or `NEXT_PUBLIC_FOLIO_API_URL`.
 
 ## 4. Packaging & window target

@@ -36,7 +36,7 @@ export const GOOGLE_RETURN_EVENT = "folio:google-return";
 const REPO_URL = "https://github.com/PratikPrasad1813/FOLIO";
 const SCOPES_FILE_URL = `${REPO_URL}/blob/main/src/lib/google.ts`;
 const ISSUES_URL = `${REPO_URL}/issues`;
-const FALLBACK_HOST = "folio-management-studio.onrender.com";
+const FALLBACK_HOST = "folio-management-studio.vercel.app";
 const WAIT_LIMIT_MS = 10 * 60_000;
 
 export interface GoogleConnectOptions { write?: boolean; upgrade?: boolean }

@@ -699,7 +699,7 @@ export function FolioAIPanel({ userName, isFullscreen = false, onBackToFolio }: 
     event.preventDefault();
     void import("@tauri-apps/plugin-opener")
       .then(({ openUrl }) => openUrl(desktopApiUrl("/docs/ai")))
-      .catch(() => setGenerationError("Folio couldn’t open your browser. Open folio-management-studio.onrender.com/docs/ai yourself."));
+      .catch(() => setGenerationError("Folio couldn’t open your browser. Open folio-management-studio.vercel.app/docs/ai yourself."));
   }
 
   // Tapping the mascot on the home screen makes it react with a random feeling.

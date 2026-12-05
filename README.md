@@ -276,7 +276,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 | --- | --- | --- |
 | `DATABASE_URL` | **Yes** | PostgreSQL connection URL (e.g. `postgresql://user:pass@ep-xyz.neon.tech/neondb` or `postgresql://postgres:postgres@127.0.0.1:5432/app_db`) |
 | `DATABASE_URL_UNPOOLED` | Optional | The direct (not pooled) address of the same database. Used only for jobs that hold a lock across several statements (updating tables, the reminder scheduler). Neon's Vercel integration sets it; if it is missing, `DATABASE_URL` is used |
-| `APP_URL` | **Yes** | Canonical public origin (`http://localhost:3000` in dev, `https://folio-management-studio.onrender.com` in production) |
+| `APP_URL` | **Yes** | Canonical public origin (`http://localhost:3000` in dev, `https://folio-management-studio.vercel.app` in production) |
 | `NEXT_PUBLIC_APP_URL` | Optional | Same public origin as `APP_URL`; used by client-side integrations |
 | `FOLIO_ENCRYPTION_KEY` | **Yes** (prod) | 32+ character secret for AES-256-GCM encryption of Google tokens and saved AI keys (`openssl rand -base64 32`) |
 | `FOLIO_ENCRYPTION_KEY_PREVIOUS` | No | Old secret(s), comma-separated, kept while rotating `FOLIO_ENCRYPTION_KEY` so saved AI keys keep opening |
@@ -358,7 +358,7 @@ To enable Google Calendar sync:
 3. Create an **OAuth 2.0 Client ID** (Web application).
 4. Add the following **Authorized redirect URI**:
    ```
-   https://folio-management-studio.onrender.com/api/integrations/google/callback
+   https://folio-management-studio.vercel.app/api/integrations/google/callback
    ```
 5. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your environment.
 6. When connected, refresh tokens are sealed with `AES-256-GCM` using `FOLIO_ENCRYPTION_KEY`.
@@ -384,7 +384,7 @@ To enable GitHub sign-in:
 1. In GitHub, go to **Settings** → **Developer Settings** → **OAuth Apps** → **New OAuth App**.
 2. Set the **Authorization callback URL**:
    ```
-   https://folio-management-studio.onrender.com/api/auth/oauth/github/callback
+   https://folio-management-studio.vercel.app/api/auth/oauth/github/callback
    ```
 3. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in your environment.
 
@@ -500,7 +500,7 @@ This command:
 2. Set the build command to `npm install && npm run build` and the start command to `npm run start`. The web build uses `output: "standalone"`, so `npm run start` launches `node .next/standalone/server.js` (via `scripts/start-standalone.mjs`, which also copies `public/` and `.next/static/` and honours Render's `PORT`). Do **not** use `next start` — Next.js rejects it for standalone builds.
 3. Configure environment variables in the Render Dashboard:
    - `DATABASE_URL` — Neon PostgreSQL connection string.
-   - `APP_URL` and `NEXT_PUBLIC_APP_URL` — `https://folio-management-studio.onrender.com`.
+   - `APP_URL` and `NEXT_PUBLIC_APP_URL` — `https://folio-management-studio.vercel.app`.
    - `FOLIO_ENCRYPTION_KEY` — 32+ character random secret.
    - `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` (optional).
    - `GITHUB_CLIENT_ID` & `GITHUB_CLIENT_SECRET` (optional).

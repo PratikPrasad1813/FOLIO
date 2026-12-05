@@ -29,7 +29,7 @@ jobs:
           npm run lint
           node scripts/check-vercelignore.mjs
           npm run test:desktop-sync
-          npx --yes tsx --test src/lib/desktop/local-search.test.ts src/lib/workspace-sync.test.ts src/lib/google-origin.test.ts src/lib/folio-ai/mascot-mood.test.ts src/lib/folio-ai/byok-service.test.ts src/lib/folio-ai/key-rules.test.ts src/lib/folio-ai/provider-errors.test.ts src/lib/secret-vault.test.ts src/lib/folio-ai/intent-pipeline.test.ts src/lib/folio-ai/plan-preview.test.ts src/lib/folio-ai/planner.test.ts
+          npx --yes tsx --test src/lib/desktop/local-search.test.ts src/lib/desktop/api-base.test.ts src/lib/workspace-sync.test.ts src/lib/google-origin.test.ts src/lib/folio-ai/mascot-mood.test.ts src/lib/folio-ai/byok-service.test.ts src/lib/folio-ai/key-rules.test.ts src/lib/folio-ai/provider-errors.test.ts src/lib/secret-vault.test.ts src/lib/folio-ai/intent-pipeline.test.ts src/lib/folio-ai/plan-preview.test.ts src/lib/folio-ai/planner.test.ts
           npm run build:desktop
 
   release:

@@ -438,7 +438,7 @@ const tauriConfig = `{
       "resizable": true,
       "fullscreen": false,
       "theme": "Dark",
-      "url": "https://folio-management-studio.onrender.com/overview"
+      "url": "https://folio-management-studio.vercel.app/overview"
     }],
     "security": { "csp": null }
   },
@@ -652,7 +652,7 @@ BYOK AI provider           ◄──── authenticated server route; your own 
 └─────────────────────────────────────────────────────────────────────────┘
                                       ▲
                        folio://auth?code=... one-time handoff`}/>
-              <p className="leading-8">The deployed Tauri configuration currently points its main window to <code>https://folio-management-studio.onrender.com/overview</code>; its frontend distribution points to <code>../public</code> as a build fallback. That distinction matters: the current shell is a native wrapper around the hosted web experience, not a promise that every server route runs locally inside the desktop bundle. A production self-hosted or offline-first desktop architecture would require separate deployment and local-data decisions.</p>
+              <p className="leading-8">The deployed Tauri configuration currently points its main window to <code>https://folio-management-studio.vercel.app/overview</code>; its frontend distribution points to <code>../public</code> as a build fallback. That distinction matters: the current shell is a native wrapper around the hosted web experience, not a promise that every server route runs locally inside the desktop bundle. A production self-hosted or offline-first desktop architecture would require separate deployment and local-data decisions.</p>
 
               <SectionTitle id="workspace-runtime">Workspace runtime and state changes</SectionTitle>
               <p className="leading-8">The workspace loader fetches a user’s projects, tasks, subtasks, ideas, milestones, recent activities, and timezone preference in parallel. Each SQL query scopes by the authenticated user ID. The client hook maintains a typed workspace snapshot and performs interactive updates so controls can respond quickly; API success is the authority for durable state. The safe optimistic-update pattern is: capture the prior value, apply the anticipated state, send the mutation, merge the returned canonical row and related timestamps, and restore the prior value with a visible error if the request fails.</p>

@@ -3,6 +3,17 @@
 Folio versions follow `V<major>.<minor>`: every release bumps the minor number (V1.1 → V1.2 → V1.3 …) and a major release moves to the next whole number (V2).
 The version lives in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `src/lib/desktop-downloads.ts` (installer file names).
 
+## V1.12 — 2026-12-05
+
+### Fixed
+- **Desktop sign-in with Google ended in "Error 400: redirect_uri_mismatch".** The desktop app was still built to use the old Render address, while Google only accepts the Vercel address now. The app now uses `https://folio-management-studio.vercel.app`. An address saved on a computer, or set in the release build, that names the old Render host is ignored, so installed apps move over by themselves. Other places that quoted the Render address (the Google Calendar notice, the Folio AI docs link, the docs and README) were updated.
+
+### Changed
+- **A new desktop sign-in screen.** Folio's lavender and plum colours, an editorial headline, and the form as the top sheet of a stack of pages. Google and GitHub sit side by side, labels are sentence case, and the whole screen fits the smallest window (900 × 600) without scrolling, in both Sign in and Create account. The sync server address moved to a quiet "Change" link under "Syncs with …".
+
+### Added
+- Tests for the address choice (`src/lib/desktop/api-base.test.ts`), run by the release check.
+
 ## V1.11 — 2026-12-05
 
 ### Fixed
